@@ -236,6 +236,45 @@ DDL = [
         created_at  TEXT DEFAULT CURRENT_TIMESTAMP
     )
     """,
+    # --- condition-monitoring FLAG system -------------------------------------
+    # flag_rules: what raises each flag. A row with elder_id NULL is a
+    # facility-wide default; a row with a specific elder_id overrides it for
+    # that resident. The manager edits thresholds here, facility-wide and per
+    # resident. When no row exists the engine falls back to the code catalog.
+    """
+    CREATE TABLE IF NOT EXISTS flag_rules (
+        id              INTEGER PRIMARY KEY AUTOINCREMENT,
+        organization_id INTEGER REFERENCES organizations(id),
+        elder_id        INTEGER REFERENCES elders(id) ON DELETE CASCADE,  -- NULL = facility-wide
+        signal_key      TEXT NOT NULL,   -- low_participation / instructor_concern / metric_decline / low_mood / red_persist / improvement
+        flag_color      TEXT NOT NULL,   -- yellow / red / black / green
+        threshold       REAL,            -- numeric threshold (meaning depends on signal)
+        enabled         INTEGER DEFAULT 1,
+        description_he  TEXT,             -- the manager's own definition of what this flag means
+        updated_by      TEXT,
+        updated_at      TEXT DEFAULT CURRENT_TIMESTAMP,
+        UNIQUE(organization_id, elder_id, signal_key)
+    )
+    """,
+    # flag_events: a flag raised for one resident at one time step. Flags stay
+    # until the NEXT time step is evaluated (that re-computes the step's rows).
+    """
+    CREATE TABLE IF NOT EXISTS flag_events (
+        id              INTEGER PRIMARY KEY AUTOINCREMENT,
+        elder_id        INTEGER NOT NULL REFERENCES elders(id) ON DELETE CASCADE,
+        time_step       TEXT NOT NULL,   -- the date/step this flag belongs to
+        flag_color      TEXT NOT NULL,   -- yellow / red / black / green
+        signal_key      TEXT NOT NULL,
+        severity        INTEGER,         -- 0 green .. 1 yellow .. 2 red .. 3 black (for sorting)
+        target_role     TEXT,            -- professional / manager / all
+        reason_he       TEXT,            -- short: what raised it
+        detail_he       TEXT,            -- longer evidence (value vs threshold, examples)
+        value           REAL,
+        threshold       REAL,
+        created_at      TEXT DEFAULT CURRENT_TIMESTAMP,
+        UNIQUE(elder_id, time_step, signal_key)
+    )
+    """,
 ]
 
 

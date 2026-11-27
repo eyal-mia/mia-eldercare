@@ -608,6 +608,56 @@ h4 { font-size: 1.08rem !important; font-weight: 700 !important; margin-top: .4r
   cursor: col-resize; z-index: 60; background: transparent;
 }
 #mia-resize-handle:hover { background: rgba(29, 106, 86, 0.18); }
+
+/* ---- CONDITION-MONITORING FLAGS (flag-shaped, not a coloured dot) ---- */
+.mia-flag { position: relative; display: inline-block; width: 1.05em; height: 1.18em;
+  vertical-align: -0.2em; line-height: 0; flex: 0 0 auto; }
+.mia-flag .pole { position: absolute; inset-inline-start: 0.06em; top: 0; bottom: 0;
+  width: 0.13em; background: linear-gradient(#A6B2AB, #66736C); border-radius: 0.07em; }
+.mia-flag .pennant { position: absolute; inset-inline-start: 0.17em; top: 0.03em;
+  width: 0.82em; height: 0.6em; background: var(--flagc, #888);
+  clip-path: polygon(0 0, 100% 0, 82% 50%, 100% 100%, 0 100%);
+  filter: drop-shadow(0 1px 1px rgba(0,0,0,.22)); }
+/* RTL: the flag flies to the LEFT of the pole */
+[data-testid="stMain"] .mia-flag .pennant,
+[data-testid="stSidebar"] .mia-flag .pennant { transform: scaleX(-1);
+  inset-inline-start: auto; inset-inline-end: 0.17em; }
+.mia-flag.g .pennant { --flagc: #2E9E5B; }
+.mia-flag.y .pennant { --flagc: #E8B50B; }
+.mia-flag.r .pennant { --flagc: #D7392B; }
+.mia-flag.k .pennant { --flagc: #262626; }
+.mia-flag.big { font-size: 2.6rem; }
+
+/* flag summary tiles (dashboard header) */
+.flag-tiles { display: flex; gap: 12px; flex-wrap: wrap; margin: 6px 0 14px; }
+.flag-tile { flex: 1 1 120px; min-width: 120px; background: var(--card);
+  border: 1px solid var(--line); border-radius: var(--r-md); padding: 12px 14px;
+  box-shadow: var(--sh-sm); display: flex; align-items: center; gap: 12px; }
+.flag-tile .ft-n { font-size: 1.9rem; font-weight: 700; color: var(--ink); line-height: 1; }
+.flag-tile .ft-l { font-size: .82rem; color: var(--muted); margin-top: 2px; }
+.flag-tile.active-k { border-color: #262626; }
+.flag-tile.active-r { border-color: #D7392B; }
+.flag-tile.active-y { border-color: #E8B50B; }
+.flag-tile.active-g { border-color: #2E9E5B; }
+
+/* a resident's flag card */
+.flag-card { background: var(--card); border: 1px solid var(--line);
+  border-inline-start-width: 6px; border-radius: var(--r-md); padding: 12px 14px;
+  margin-bottom: 10px; box-shadow: var(--sh-sm); }
+.flag-card.g { border-inline-start-color: #2E9E5B; }
+.flag-card.y { border-inline-start-color: #E8B50B; }
+.flag-card.r { border-inline-start-color: #D7392B; }
+.flag-card.k { border-inline-start-color: #262626; }
+.flag-card .fc-head { display: flex; align-items: center; gap: 10px; }
+.flag-card .fc-name { font-weight: 700; font-size: 1.05rem; color: var(--ink); }
+.flag-card .fc-room { color: var(--muted); font-size: .82rem; }
+.flag-card .fc-reason { margin: 7px 0 2px; color: var(--ink-2); font-weight: 600; }
+.flag-card .fc-detail { color: var(--muted); font-size: .9rem; line-height: 1.5; }
+.flag-card .fc-route { display: inline-block; margin-top: 7px; font-size: .78rem;
+  background: var(--soft); color: var(--ink-2); border-radius: 999px; padding: 2px 10px; }
+.flag-badge { display: inline-flex; align-items: center; gap: 6px; font-weight: 600;
+  font-size: .82rem; color: var(--ink-2); background: var(--soft);
+  border-radius: 999px; padding: 3px 10px; }
 </style>
 """
 
@@ -764,3 +814,18 @@ def render_category_pill(category: str, label: str = None) -> str:
         f'style="background:{c["bg"]};color:{c["text"]};border:1px solid {c["border"]}40">'
         f'{c["icon"]} {label}</span>'
     )
+
+
+# condition-monitoring flags: colour -> css class letter + Hebrew name
+_FLAG_CLASS = {"green": "g", "yellow": "y", "red": "r", "black": "k"}
+_FLAG_NAME_HE = {"green": "ירוק", "yellow": "צהוב", "red": "אדום", "black": "שחור"}
+
+
+def flag_html(color: str, big: bool = False) -> str:
+    """A flag-SHAPED marker (pole + waving pennant) in the given flag colour."""
+    cls = _FLAG_CLASS.get(color, "g")
+    size = " big" if big else ""
+    name = _FLAG_NAME_HE.get(color, color)
+    return (f'<span class="mia-flag {cls}{size}" role="img" '
+            f'aria-label="דגל {name}"><span class="pole"></span>'
+            f'<span class="pennant"></span></span>')

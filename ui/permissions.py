@@ -53,13 +53,15 @@ PROFILES = {
 }
 
 # screens (view keys) each profile may open
-_ALL_VIEWS = ["caregiver", "goals", "weekly", "daily", "tracking",
+_ALL_VIEWS = ["flags", "caregiver", "goals", "weekly", "daily", "tracking",
               "manager", "rules", "knowledge", "staff", "accessibility"]
 VIEWS = {
     "director": _ALL_VIEWS,
     "activity_manager": _ALL_VIEWS,
     "clinical": _ALL_VIEWS,
-    "instructor": ["daily", "weekly", "tracking", "accessibility"],
+    # instructors get the flags dashboard too — but it only surfaces the
+    # engagement/positive flags they're allowed to see (see models/flags).
+    "instructor": ["flags", "daily", "weekly", "tracking", "accessibility"],
 }
 
 # actions -> profiles allowed
@@ -73,6 +75,9 @@ ACTIONS = {
     "edit_kb":         {"director", "activity_manager"},
     "manage_staff":    {"director"},
     "track":           {"director", "activity_manager", "clinical", "instructor"},
+    # condition-monitoring flags
+    "edit_flag_rules": {"director", "activity_manager"},   # define what each flag means
+    "evaluate_flags":  {"director", "activity_manager", "clinical"},  # run a re-check
 }
 
 # human-readable action names (for the permissions matrix screen)

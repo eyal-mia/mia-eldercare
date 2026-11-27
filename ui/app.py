@@ -28,6 +28,7 @@ from models.optimizer import (
     generate_weekly_plan_for_elder,
     week_start_sunday,
 )
+import models.flags as _flags
 from ui.i18n import t, SUPPORTED, is_rtl
 from ui import file_import
 from ui import styling
@@ -295,6 +296,7 @@ def _render_add_resident() -> None:
 
 
 NAV_ICONS = {
+    "flags": ":material/emoji_flags:",
     "caregiver": ":material/person:",
     "goals": ":material/flag:",
     "weekly": ":material/calendar_view_week:",
@@ -307,6 +309,7 @@ NAV_ICONS = {
     "accessibility": ":material/accessibility_new:",
 }
 NAV_LABEL_KEYS = {
+    "flags": "nav_flags",
     "caregiver": "nav_profile", "goals": "nav_goals", "weekly": "nav_weekly_plan",
     "daily": "nav_daily_plan", "tracking": "nav_tracking", "manager": "nav_admin",
     "rules": "nav_rules", "knowledge": "nav_knowledge", "staff": "nav_staff",
@@ -345,6 +348,11 @@ with st.sidebar:
         ):
             st.session_state.view = view_key
             st.rerun()
+
+    # ----- condition-monitoring FLAGS dashboard (every role) -----
+    st.markdown(f"<div class='sb-group'>{t('nav_group_dashboard', LANG)}</div>",
+                unsafe_allow_html=True)
+    _nav_button("flags")
 
     # ----- ELDER DATA: resident switcher + the resident's screens -----
     st.markdown(f"<div class='sb-group'>{t('nav_group_elder', LANG)}</div>",
@@ -571,6 +579,7 @@ CHART_PAIR = ["#A9CDBD", "#1D6A56"]   # scheduled (light) / done (brand)
 CHART_ONE = "#1D6A56"
 
 PAGE_ICONS = {
+    "flags": "emoji_flags",
     "caregiver": "person", "goals": "flag", "weekly": "calendar_view_week",
     "daily": "today", "tracking": "task_alt", "manager": "monitoring",
     "rules": "rule", "knowledge": "menu_book", "staff": "badge",
@@ -605,6 +614,9 @@ def view_caregiver(LANG: str):
     elder_id = _current_elder_id(conn)
     elder = conn.execute("SELECT * FROM elders WHERE id = ?", (elder_id,)).fetchone()
     profile = conn.execute("SELECT * FROM elder_profile WHERE elder_id = ?", (elder_id,)).fetchone()
+
+    # condition-monitoring flags for THIS resident (what raised the flag)
+    render_elder_flags_banner(conn, elder_id, LANG)
 
     # ---- ORGANIZATION (institution) details FIRST, then the resident box ----
     org = conn.execute("""
@@ -3468,6 +3480,240 @@ def view_staff(LANG: str):
 
 
 # =====================================================================
+# CONDITION-MONITORING FLAGS
+# =====================================================================
+_FLAG_CLS = {"green": "g", "yellow": "y", "red": "r", "black": "k"}
+_THRESH_LABEL = {
+    "percent_min": "סף אחוז", "rating_max": "ציון מרבי", "percent_drop": "% ירידה",
+    "mood_min": "מצב רוח מרבי", "steps": "מס׳ צעדים", "percent_gain": "% שיפור",
+}
+
+
+def _flag_org_id(conn) -> int | None:
+    """The organisation whose rules we edit — the one the residents belong to."""
+    row = conn.execute(
+        "SELECT organization_id FROM elders WHERE active = 1 "
+        "AND organization_id IS NOT NULL ORDER BY id LIMIT 1"
+    ).fetchone()
+    if row:
+        return row["organization_id"]
+    row = conn.execute("SELECT id FROM organizations ORDER BY id LIMIT 1").fetchone()
+    return row["id"] if row else None
+
+
+def _upsert_flag_rule(conn, org_id, elder_id, key, color, threshold, enabled, desc):
+    who = _current_user() or "מנהל/ת"
+    row = conn.execute(
+        "SELECT id FROM flag_rules WHERE organization_id IS ? AND elder_id IS ? "
+        "AND signal_key = ?", (org_id, elder_id, key),
+    ).fetchone()
+    if row:
+        if desc is None:
+            conn.execute(
+                "UPDATE flag_rules SET flag_color=?, threshold=?, enabled=?, "
+                "updated_by=?, updated_at=CURRENT_TIMESTAMP WHERE id=?",
+                (color, threshold, int(enabled), who, row["id"]))
+        else:
+            conn.execute(
+                "UPDATE flag_rules SET flag_color=?, threshold=?, enabled=?, "
+                "description_he=?, updated_by=?, updated_at=CURRENT_TIMESTAMP WHERE id=?",
+                (color, threshold, int(enabled), desc, who, row["id"]))
+    else:
+        conn.execute(
+            "INSERT INTO flag_rules (organization_id, elder_id, signal_key, "
+            "flag_color, threshold, enabled, description_he, updated_by) "
+            "VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+            (org_id, elder_id, key, color, threshold, int(enabled), desc, who))
+    conn.commit()
+
+
+def _flag_rows_html(frs) -> str:
+    """Reason + evidence + routing for a list of a resident's flag rows."""
+    out = ""
+    for r in frs:
+        route = _flags.TARGET_HE.get(r["target_role"], "")
+        out += (f"<div class='fc-reason'>{styling.flag_html(r['flag_color'])} "
+                f"{_esc(r['reason_he'])}</div>"
+                f"<div class='fc-detail'>{_esc(r['detail_he'] or '')}"
+                f"<br><span class='fc-route'>↪ מופנה אל: {_esc(route)}</span></div>")
+    return out
+
+
+def render_elder_flags_banner(conn, elder_id, LANG):
+    """A resident's own active flags, shown on their profile so staff can open a
+    resident and immediately see what raised the flag."""
+    profile = st.session_state.get("current_user_profile", "director")
+    vis = _flags.visible_colors(profile)
+    rows = [r for r in _flags.flags_for_elder(conn, elder_id)
+            if r["flag_color"] in vis]
+    if not rows:
+        return
+    top = max(rows, key=lambda r: r["severity"])
+    cls = _FLAG_CLS.get(top["flag_color"], "g")
+    st.markdown(
+        f"<div class='flag-card {cls}'>"
+        f"<div class='fc-head'>{styling.flag_html(top['flag_color'])}"
+        f"<span class='fc-name'>דגלי מעקב פעילים</span>"
+        f"<span class='fc-room'>· צעד זמן {_esc(rows[0]['time_step'])}</span></div>"
+        f"{_flag_rows_html(rows)}</div>",
+        unsafe_allow_html=True,
+    )
+
+
+def _render_flag_rules_editor(conn, org_id, LANG):
+    """Manager-only: define what each flag means — facility-wide and per resident."""
+    with st.expander("⚙️ " + t("flags_define", LANG), expanded=False):
+        st.caption(t("flags_define_help", LANG))
+        tabs = st.tabs([t("flags_tab_facility", LANG), t("flags_tab_resident", LANG)])
+
+        # ---- facility-wide defaults ----
+        with tabs[0]:
+            with st.form("flag_rules_facility"):
+                vals = {}
+                for key, sig in _flags.SIGNALS.items():
+                    rule = _flags.resolve_rule(conn, org_id, None, key)
+                    st.markdown(
+                        f"{styling.flag_html(sig['color'])} <b>{_esc(sig['label'])}</b>",
+                        unsafe_allow_html=True)
+                    c = st.columns([1.1, 1.1, 3])
+                    en = c[0].toggle(t("flags_enabled", LANG), value=rule["enabled"],
+                                     key=f"ffen_{key}")
+                    th = c[1].number_input(
+                        _THRESH_LABEL.get(sig["kind"], "סף"),
+                        value=float(rule["threshold"]), step=1.0, key=f"ffth_{key}")
+                    desc = c[2].text_input(t("flags_meaning", LANG),
+                                           value=rule["description"], key=f"ffd_{key}")
+                    vals[key] = (en, th, desc, sig["color"])
+                if st.form_submit_button("💾 " + t("save", LANG), type="primary"):
+                    for key, (en, th, desc, color) in vals.items():
+                        _upsert_flag_rule(conn, org_id, None, key, color, th, en, desc)
+                    st.success(t("flags_saved", LANG))
+                    st.rerun()
+
+        # ---- per-resident override ----
+        with tabs[1]:
+            elders = conn.execute(
+                "SELECT id, full_name FROM elders WHERE active = 1 ORDER BY full_name"
+            ).fetchall()
+            if not elders:
+                st.info(t("no_elder_selected", LANG))
+                return
+            eid = st.selectbox(
+                t("current_resident", LANG), options=[e["id"] for e in elders],
+                format_func=lambda i: next(
+                    (e["full_name"] for e in elders if e["id"] == i), "-"),
+                key="flag_rule_elder")
+            st.caption(t("flags_resident_help", LANG))
+            with st.form("flag_rules_resident"):
+                vals = {}
+                for key, sig in _flags.SIGNALS.items():
+                    eff = _flags.resolve_rule(conn, org_id, eid, key)
+                    has_ov = conn.execute(
+                        "SELECT 1 FROM flag_rules WHERE elder_id = ? AND signal_key = ?",
+                        (eid, key)).fetchone() is not None
+                    st.markdown(
+                        f"{styling.flag_html(sig['color'])} <b>{_esc(sig['label'])}</b>",
+                        unsafe_allow_html=True)
+                    c = st.columns([1.3, 1.1, 1.1])
+                    use_ov = c[0].toggle(t("flags_override", LANG), value=has_ov,
+                                         key=f"fro_{key}_{eid}")
+                    en = c[1].toggle(t("flags_enabled", LANG), value=eff["enabled"],
+                                     key=f"frenb_{key}_{eid}")
+                    th = c[2].number_input(
+                        _THRESH_LABEL.get(sig["kind"], "סף"),
+                        value=float(eff["threshold"]), step=1.0, key=f"frth_{key}_{eid}")
+                    vals[key] = (use_ov, en, th, sig["color"])
+                if st.form_submit_button("💾 " + t("save", LANG), type="primary"):
+                    for key, (use_ov, en, th, color) in vals.items():
+                        if use_ov:
+                            _upsert_flag_rule(conn, org_id, eid, key, color, th, en, None)
+                        else:
+                            conn.execute(
+                                "DELETE FROM flag_rules WHERE elder_id = ? "
+                                "AND signal_key = ?", (eid, key))
+                    conn.commit()
+                    st.success(t("flags_saved", LANG))
+                    st.rerun()
+
+
+def view_flags(LANG: str):
+    _page_header("flags", t("nav_flags", LANG), t("ph_flags", LANG))
+    profile = st.session_state.get("current_user_profile", "director")
+    vis = _flags.visible_colors(profile)
+    conn = get_connection()
+
+    # toolbar: re-evaluate the current time step
+    tcol = st.columns([3, 1.2])
+    with tcol[1]:
+        if perms.can("evaluate_flags"):
+            if st.button("🔄 " + t("flags_recheck", LANG), width="stretch",
+                         help=t("flags_recheck_help", LANG)):
+                _flags.evaluate_all_flags(conn, dt.date.today().isoformat())
+                st.success(t("flags_rechecked", LANG))
+
+    step = _flags.latest_step(conn)
+    if not step:
+        st.info(t("flags_none_yet", LANG))
+        conn.close()
+        return
+    tcol[0].markdown(
+        f"<div class='flag-badge'>📅 {t('flags_step', LANG)}: {_esc(step)}</div>",
+        unsafe_allow_html=True)
+
+    rows = [r for r in _flags.active_flags(conn, step) if r["flag_color"] in vis]
+
+    # ---- summary tiles (severity order) ----
+    counts = {"black": 0, "red": 0, "yellow": 0, "green": 0}
+    residents: dict = {}
+    for r in rows:
+        counts[r["flag_color"]] = counts.get(r["flag_color"], 0) + 1
+        residents.setdefault(r["elder_id"], []).append(r)
+    labels = {"black": "שחור · מנהל/ת המסגרת", "red": "אדום · טיפול מיידי",
+              "yellow": "צהוב · לתשומת לב", "green": "ירוק · שיפור"}
+    tiles = ""
+    for col in ("black", "red", "yellow", "green"):
+        if col not in vis:
+            continue
+        active = " active-" + _FLAG_CLS[col] if counts[col] else ""
+        tiles += (f"<div class='flag-tile{active}'>{styling.flag_html(col, big=True)}"
+                  f"<div><div class='ft-n'>{counts[col]}</div>"
+                  f"<div class='ft-l'>{labels[col]}</div></div></div>")
+    st.markdown(f"<div class='flag-tiles'>{tiles}</div>", unsafe_allow_html=True)
+
+    # ---- manager: define what each flag means ----
+    if perms.can("edit_flag_rules"):
+        _render_flag_rules_editor(conn, _flag_org_id(conn), LANG)
+
+    # ---- resident cards (most severe first) ----
+    if not residents:
+        st.success("✅ " + t("flags_all_clear", LANG))
+        conn.close()
+        return
+    st.markdown("### " + t("flags_residents", LANG))
+    order = sorted(residents.items(),
+                   key=lambda kv: -max(r["severity"] for r in kv[1]))
+    for eid, frs in order:
+        frs = sorted(frs, key=lambda r: -r["severity"])
+        top = frs[0]
+        cls = _FLAG_CLS.get(top["flag_color"], "g")
+        room = frs[0]["room_number"] or "-"
+        st.markdown(
+            f"<div class='flag-card {cls}'>"
+            f"<div class='fc-head'>{styling.flag_html(top['flag_color'])}"
+            f"<span class='fc-name'>{_esc(frs[0]['full_name'])}</span>"
+            f"<span class='fc-room'>· חדר {_esc(room)}</span></div>"
+            f"{_flag_rows_html(frs)}</div>",
+            unsafe_allow_html=True)
+        if st.button(t("flags_open_resident", LANG), key=f"flag_open_{eid}",
+                     icon=":material/arrow_back:"):
+            st.session_state.elder_id = eid
+            st.session_state.view = "caregiver"
+            st.rerun()
+
+    conn.close()
+
+
+# =====================================================================
 # DISPATCH
 # =====================================================================
 LANG = st.session_state.lang
@@ -3494,7 +3740,9 @@ if _tb[2].button(t("print", LANG), key="tb_print", width="stretch",
     import streamlit.components.v1 as _components
     _components.html("<script>window.parent.print();</script>", height=0)
 
-if st.session_state.view == "caregiver":
+if st.session_state.view == "flags":
+    view_flags(LANG)
+elif st.session_state.view == "caregiver":
     view_caregiver(LANG)
 elif st.session_state.view == "manager":
     view_manager(LANG)

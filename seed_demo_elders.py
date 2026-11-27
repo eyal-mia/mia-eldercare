@@ -28,6 +28,124 @@ from models.optimizer import (
     generate_plan_for_elder,
     generate_weekly_plan_for_elder,
 )
+import models.flags as flags
+
+
+# --- demo FLAG cases --------------------------------------------------------
+# index into DEMO_ELDERS -> an engineered condition change so the flag
+# dashboard ships with a realistic spread of every colour. Keys not listed get
+# the healthy default (neutral participation; every 5th highly engaged = green).
+#   part     = share of planned activities marked executed (participation %)
+#   metric   = (test_code, factor) applied to the LATEST measurement -> decline
+#              (<1 on a higher-is-better test) or improvement (>1)
+#   mood     = latest MOOD score (<= threshold -> red "mental difficulty")
+#   instructor = low instructor rating + a concern review (yellow)
+#   black    = sustained decline -> escalates red to black across two steps
+DEMO_FLAG_CASES = {
+    0: {"part": 35},                                          # 🟡 low participation
+    1: {"part": 72, "instructor": True},                     # 🟡 instructor concern
+    2: {"part": 70, "metric": ("BARTHEL", 0.75)},            # 🔴 functional decline
+    3: {"part": 72, "mood": 3},                              # 🔴 low mood
+    4: {"part": 70, "metric": ("MMSE", 0.70), "black": True},# ⚫ sustained decline
+    5: {"part": 80, "metric": ("BARTHEL", 1.18)},            # 🟢 improvement
+    6: {"part": 42},                                          # 🟡 low participation
+    7: {"part": 96},                                          # 🟢 high engagement
+    8: {"part": 70, "metric": ("GRIP", 0.78)},               # 🔴 strength decline
+    9: {"part": 80, "metric": ("MMSE", 1.15)},               # 🟢 cognitive improvement
+}
+
+
+def _demo_case_for(i: int) -> dict:
+    if i in DEMO_FLAG_CASES:
+        return DEMO_FLAG_CASES[i]
+    return {"part": 92 if i % 5 == 0 else 80}   # every 5th engaged (green), rest neutral
+
+
+def _mark_executions(conn, elder_id, rate, today) -> None:
+    """Mark planned items (dates up to today) executed at ~rate%. Meals always
+    done. Deterministic so re-seeding is stable."""
+    rows = conn.execute(
+        "SELECT pi.id, pi.activity_code FROM daily_plans dp "
+        "JOIN plan_items pi ON pi.plan_id = dp.id "
+        "WHERE dp.elder_id = ? AND dp.plan_date <= ?",
+        (elder_id, today.isoformat()),
+    ).fetchall()
+    for r in rows:
+        if str(r["activity_code"]).startswith("MEAL_"):
+            done = 1
+        else:
+            done = 1 if ((elder_id * 131 + r["id"] * 17) % 100) < rate else 0
+        conn.execute(
+            "UPDATE plan_items SET executed = ?, executed_at = ? WHERE id = ?",
+            (done, today.isoformat() if done else None, r["id"]),
+        )
+    conn.commit()
+
+
+def _add_metric_point(conn, elder_id, test_code, value, days_ago, today) -> None:
+    """Place an engineered measurement point `days_ago` days before today.
+    days_ago=0 makes it visible only to today's step (a NEW change); days_ago=2
+    makes it the latest for both yesterday's and today's step (a SUSTAINED change
+    that can escalate red -> black)."""
+    base = conn.execute(
+        "SELECT max_score FROM measurements WHERE elder_id = ? AND test_code = ? "
+        "AND notes = 'demo baseline' ORDER BY measurement_date ASC LIMIT 1",
+        (elder_id, test_code),
+    ).fetchone()
+    if base is None:
+        return
+    d = (today - dt.timedelta(days=days_ago)).isoformat()
+    conn.execute(
+        "DELETE FROM measurements WHERE elder_id = ? AND test_code = ? "
+        "AND measurement_date = ? AND notes = 'demo baseline'",
+        (elder_id, test_code, d),
+    )
+    conn.execute(
+        "INSERT INTO measurements (elder_id, measurement_date, test_code, score, "
+        "max_score, notes) VALUES (?, ?, ?, ?, ?, 'demo baseline')",
+        (elder_id, d, test_code, round(float(value), 2), base["max_score"]),
+    )
+    conn.commit()
+
+
+def _metric_base(conn, elder_id, test_code):
+    row = conn.execute(
+        "SELECT score FROM measurements WHERE elder_id = ? AND test_code = ? "
+        "AND notes = 'demo baseline' ORDER BY measurement_date ASC LIMIT 1",
+        (elder_id, test_code),
+    ).fetchone()
+    return row["score"] if row else None
+
+
+def _set_older_points(conn, elder_id, test_code, value) -> None:
+    """Lower the OLDER measurement points (keep the newest) so the latest reading
+    is an improvement vs the previous one — without pushing the latest past its
+    max score."""
+    rows = conn.execute(
+        "SELECT id FROM measurements WHERE elder_id = ? AND test_code = ? "
+        "AND notes = 'demo baseline' ORDER BY measurement_date DESC",
+        (elder_id, test_code),
+    ).fetchall()
+    for r in rows[1:]:   # all but the newest
+        conn.execute("UPDATE measurements SET score = ? WHERE id = ?",
+                     (round(float(value), 2), r["id"]))
+    conn.commit()
+
+
+def _set_instructor_concern(conn, elder_id, today) -> None:
+    rows = conn.execute(
+        "SELECT pi.id FROM daily_plans dp JOIN plan_items pi ON pi.plan_id = dp.id "
+        "WHERE dp.elder_id = ? AND dp.plan_date <= ? "
+        "AND pi.activity_code NOT LIKE 'MEAL_%' ORDER BY dp.plan_date DESC LIMIT 2",
+        (elder_id, today.isoformat()),
+    ).fetchall()
+    for r in rows:
+        conn.execute(
+            "UPDATE plan_items SET instructor_rating = 2, instructor_review = ?, "
+            "executed = 1 WHERE id = ?",
+            ("התקשתה להתרכז ולהשתתף, נראתה עייפה ומופנמת.", r["id"]),
+        )
+    conn.commit()
 
 
 # Each demo elder: (name, birth_year, gender, room, lang,
@@ -1505,7 +1623,7 @@ def seed(verbose: bool = True) -> None:
         "יוסף ברק": 5,        # גבוה מאוד / איתן
     }
 
-    for spec in DEMO_ELDERS:
+    for i, spec in enumerate(DEMO_ELDERS):
         # apply the functional-tier capability override
         spec["capability"] = CAP_TIER.get(spec["name"], spec.get("capability", 3))
         existing = cur.execute(
@@ -1626,17 +1744,42 @@ def seed(verbose: bool = True) -> None:
             ("GRIP",    round(max(10, 30 - (5 - cap) * 3), 1), None),
             ("MOOD",    (4 if has_depression else 7), 10),
         ]
+        # 3 stable measurements; newest is 2 days ago so it is the "latest" for
+        # both today's and yesterday's flag evaluation (needed for black
+        # escalation). The flag demo cases below then nudge the newest point for
+        # a handful of residents to create a clean spread of decline/improvement.
         for test_code, base, maxs in baselines:
-            # 3 measurements over 60 days with a mild improving trend
-            for offset_days, delta in [(60, -1), (30, 0), (0, 1)]:
+            for offset_days in (30, 10, 2):
                 d = (today - dt.timedelta(days=offset_days)).isoformat()
-                val = base + delta * (0.5 if maxs is None else 1)
                 cur.execute(
                     "INSERT INTO measurements (elder_id, measurement_date, "
                     "test_code, score, max_score, notes) VALUES (?, ?, ?, ?, ?, ?)",
-                    (elder_id, d, test_code, round(val, 2), maxs, "demo baseline"),
+                    (elder_id, d, test_code, round(float(base), 2), maxs,
+                     "demo baseline"),
                 )
         conn.commit()
+
+        # engineer this resident's flag case (measurement side): a declining or
+        # improving metric, or a low mood. A `black` case places the decline 2
+        # days back so it is already "latest" yesterday too (sustained -> black);
+        # every other change is dated today, so it is a fresh single-step signal.
+        # Participation + instructor concern are applied after plan generation.
+        _case = _demo_case_for(i)
+        if _case.get("metric"):
+            _tc, _factor = _case["metric"]
+            _base = _metric_base(conn, elder_id, _tc)
+            if _base is not None:
+                if _factor >= 1.0:
+                    # improvement (green): lower the older points so the latest
+                    # (= base, within bounds) reads as a gain
+                    _set_older_points(conn, elder_id, _tc, _base / _factor)
+                else:
+                    # decline (red/black): place a worse latest reading. black
+                    # dates it 2 days back so it's "latest" yesterday too.
+                    _days = 2 if _case.get("black") else 0
+                    _add_metric_point(conn, elder_id, _tc, _base * _factor, _days, today)
+        if _case.get("mood") is not None:
+            _add_metric_point(conn, elder_id, "MOOD", _case["mood"], 0, today)
 
         # default external program enrollments (idempotent)
         _seed_default_enrollments(cur, elder_id, spec["name"], ns_id, city_id)
@@ -1677,6 +1820,28 @@ def seed(verbose: bool = True) -> None:
             plans_generated += 1
             if verbose:
                 print(f"    plans: {success_days}/7 days generated (varied)")
+
+        # flag demo (participation side): mark executions at this resident's rate
+        # so the dashboard shows real low/high participation, plus an optional
+        # instructor-concern review.
+        _mark_executions(conn, elder_id, _case.get("part", 80), today)
+        if _case.get("instructor"):
+            _set_instructor_concern(conn, elder_id, today)
+
+    # --- condition-monitoring FLAGS -----------------------------------------
+    # seed the facility-wide default rules, then evaluate YESTERDAY and TODAY so
+    # the dashboard is populated and a sustained red can escalate to black.
+    org_ids = [r["id"] for r in conn.execute("SELECT id FROM organizations").fetchall()]
+    # reset system-owned facility defaults so they always match the code catalog
+    # (manager edits set a different updated_by and are preserved)
+    conn.execute("DELETE FROM flag_rules WHERE elder_id IS NULL AND updated_by = 'system'")
+    conn.commit()
+    for _oid in org_ids:
+        flags.seed_facility_defaults(conn, _oid)
+    today = dt.date.today()
+    flags.evaluate_all_flags(conn, (today - dt.timedelta(days=1)).isoformat())
+    flag_summary = flags.evaluate_all_flags(conn, today.isoformat())
+    print(f"Flags evaluated for {flag_summary['time_step']}: {flag_summary['counts']}")
 
     conn.close()
     print(f"\nDemo seed done: {created} new elders, "
