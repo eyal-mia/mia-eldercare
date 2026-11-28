@@ -2663,18 +2663,42 @@ def view_manager(LANG: str):
 
         ecols = st.columns(3)
         if target_id:
-            if ecols[0].button("📄 " + t("report_export_word", LANG), disabled=not perms.can("export_reports"), help=perms.help_if_denied("export_reports")):
-                out = report_export.elder_summary_docx(conn, target_id, days_back, LANG)
-                with open(out, "rb") as f:
-                    st.download_button("⬇️ " + t("download", LANG), f.read(), file_name=Path(out).name)
-            if ecols[1].button("📕 " + t("report_export_pdf", LANG), disabled=not perms.can("export_reports"), help=perms.help_if_denied("export_reports")):
-                out = report_export.elder_summary_pdf(conn, target_id, days_back, LANG)
-                with open(out, "rb") as f:
-                    st.download_button("⬇️ " + t("download", LANG), f.read(), file_name=Path(out).name)
-            if ecols[2].button("📊 " + t("report_export_excel", LANG), disabled=not perms.can("export_reports"), help=perms.help_if_denied("export_reports")):
-                out = report_export.elder_summary_xlsx(conn, target_id, days_back, LANG)
-                with open(out, "rb") as f:
-                    st.download_button("⬇️ " + t("download", LANG), f.read(), file_name=Path(out).name)
+            # Generate the file when the button is clicked and keep the bytes in
+            # session_state, so the download button stays put across the rerun it
+            # triggers (a download_button nested inside the generate button's
+            # `if` block vanishes on rerun — the file then never downloads).
+            _exporters = [
+                (ecols[0], "word", "📄 " + t("report_export_word", LANG),
+                 report_export.elder_summary_docx,
+                 "application/vnd.openxmlformats-officedocument.wordprocessingml.document"),
+                (ecols[1], "pdf", "📕 " + t("report_export_pdf", LANG),
+                 report_export.elder_summary_pdf, "application/pdf"),
+                (ecols[2], "excel", "📊 " + t("report_export_excel", LANG),
+                 report_export.elder_summary_xlsx,
+                 "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"),
+            ]
+            for _col, _key, _label, _fn, _mime in _exporters:
+                with _col:
+                    _sk = f"report_file_{_key}"
+                    if st.button(_label, key=f"gen_{_key}",
+                                 disabled=not perms.can("export_reports"),
+                                 help=perms.help_if_denied("export_reports"),
+                                 width="stretch"):
+                        try:
+                            out = _fn(conn, target_id, days_back, LANG)
+                            with open(out, "rb") as f:
+                                st.session_state[_sk] = {
+                                    "name": Path(out).name, "data": f.read(),
+                                    "elder": target_id}
+                        except Exception as _ex:
+                            st.session_state.pop(_sk, None)
+                            st.error(f"{t('report_export_failed', LANG)}: {_ex}")
+                    _rf = st.session_state.get(_sk)
+                    if _rf and _rf.get("elder") == target_id:
+                        st.download_button(
+                            "⬇️ " + t("download", LANG), _rf["data"],
+                            file_name=_rf["name"], mime=_mime,
+                            key=f"dl_{_key}", width="stretch")
 
     conn.close()
 

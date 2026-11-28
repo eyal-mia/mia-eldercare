@@ -213,6 +213,7 @@
   "report_export_word": "ייצוא Word",
   "report_export_pdf": "ייצוא PDF",
   "report_export_excel": "ייצוא Excel",
+  "report_export_failed": "ייצוא הדוח נכשל",
   "report_period_days": "תקופה (ימים אחורה)",
   "report_executions": "אחוז ביצוע",
   "report_measurements_trend": "מגמת מבחני יכולת",
