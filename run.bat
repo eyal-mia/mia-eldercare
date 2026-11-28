@@ -43,9 +43,23 @@ if not exist ".venv\.deps_installed" (
 )
 
 REM ---------- refresh knowledge banks + demo data ----------
-"%VENV_PY%" knowledge_banks\seed_data.py >> "%LOG%" 2>&1
-"%VENV_PY%" data\schema.py >> "%LOG%" 2>&1
-"%VENV_PY%" seed_demo_elders.py >> "%LOG%" 2>&1
+REM Only do the heavy regeneration (xlsx + every resident's plans + flags) when
+REM the DB is new or empty. Re-seeding on EVERY launch added ~90s before the
+REM window appeared ("looks like it won't open"). A populated DB — including the
+REM one shipped with the app — launches straight to the UI; the app itself
+REM seeds a cold DB and shifts demo plans to the current week on startup.
+"%VENV_PY%" _needseed.py
+if errorlevel 1 (
+  REM Populated DB: skip everything heavy. The app runs init_database itself on
+  REM startup (creates any new tables, mirrors the Excel banks), so there is
+  REM nothing to do here but start the app.
+  echo [seed] DB already populated - fast launch >> "%LOG%"
+) else (
+  echo [seed] new/empty DB - seeding demo data ^(first run^) >> "%LOG%"
+  "%VENV_PY%" knowledge_banks\seed_data.py >> "%LOG%" 2>&1
+  "%VENV_PY%" data\schema.py >> "%LOG%" 2>&1
+  "%VENV_PY%" seed_demo_elders.py >> "%LOG%" 2>&1
+)
 
 REM ---------- free port 8501 from any previous instance ----------
 for /f "tokens=5" %%P in ('netstat -ano ^| findstr ":8501" ^| findstr "LISTENING"') do taskkill /F /PID %%P >nul 2>&1
