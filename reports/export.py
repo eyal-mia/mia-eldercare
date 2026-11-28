@@ -126,69 +126,175 @@ def elder_summary_docx(conn, elder_id: int, days_back: int, lang: str) -> str:
     return str(out)
 
 
-# ---------- PDF ----------
+# A Hebrew-capable TrueType font so the PDF shows real Hebrew (reportlab's
+# built-in fonts have no Hebrew glyphs — that's what made the export look
+# garbled). First existing path wins; falls back to Helvetica if none is found.
+_HEBREW_FONT_CANDIDATES = [
+    r"C:\Windows\Fonts\arial.ttf",
+    r"C:\Windows\Fonts\david.ttf",
+    r"C:\Windows\Fonts\tahoma.ttf",
+    "/usr/share/fonts/truetype/noto/NotoSansHebrew-Regular.ttf",
+    "/usr/share/fonts/opentype/noto/NotoSansHebrew-Regular.ttf",
+    "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf",
+    "/Library/Fonts/Arial.ttf",
+    "/System/Library/Fonts/Supplemental/Arial.ttf",
+]
+
+_TEST_HE = {
+    "MMSE": "מיני-מנטל (קוגניציה)", "AD8": "שאלון AD8", "PHQ2": "שאלון דיכאון PHQ-2",
+    "FRAILTY": "שבירות", "BARTHEL": "תפקוד יומיומי", "TUG": "קום-ולך (שנ')",
+    "STS5": "קימה מכיסא ×5 (שנ')", "GAIT4M": "מהירות הליכה", "GRIP": "כוח אחיזה",
+    "MOOD": "מצב רוח",
+}
+
+# exercise `type` values that aren't in the activity-category labels
+_EXERCISE_TYPE_HE = {
+    "strength": "כוח", "aerobic": "אירובי", "balance": "שיווי משקל",
+    "flexibility": "גמישות", "endurance": "סיבולת", "mobility": "ניידות",
+    "breathing": "נשימה", "coordination": "קואורדינציה",
+}
+
+
+def _category_he(cat, labels_mod) -> str:
+    label = labels_mod.category_label(cat)
+    if label == (cat or "") and cat in _EXERCISE_TYPE_HE:
+        return _EXERCISE_TYPE_HE[cat]
+    return label
+
+
+def _register_hebrew_font() -> str:
+    from reportlab.pdfbase import pdfmetrics
+    from reportlab.pdfbase.ttfonts import TTFont
+    if "HE" in pdfmetrics.getRegisteredFontNames():
+        return "HE"
+    for path in _HEBREW_FONT_CANDIDATES:
+        if Path(path).exists():
+            try:
+                pdfmetrics.registerFont(TTFont("HE", path))
+                return "HE"
+            except Exception:
+                continue
+    return "Helvetica"
+
+
+# ---------- PDF (general statistics only, Hebrew-shaped) ----------
 def elder_summary_pdf(conn, elder_id: int, days_back: int, lang: str) -> str:
     from reportlab.lib.pagesizes import A4
-    from reportlab.lib.styles import getSampleStyleSheet, ParagraphStyle
+    from reportlab.lib.styles import ParagraphStyle
     from reportlab.lib import colors
     from reportlab.platypus import (
         SimpleDocTemplate, Paragraph, Spacer, Table, TableStyle,
     )
+    from ui import labels as _labels
 
     data = _summary_frame(conn, elder_id, days_back)
     elder = data["elder"]
-    name_field = "name_he" if lang == "he" else "name_en"
+    he = (lang == "he")
+    font_name = _register_hebrew_font()
+
+    def R(s):
+        """Shape a logical-order string to visual order so RTL Hebrew reads
+        correctly in reportlab (which does no bidi of its own)."""
+        s = "" if s is None else str(s)
+        if he:
+            try:
+                from bidi.algorithm import get_display
+                return get_display(s)
+            except Exception:
+                return s
+        return s
 
     out = _filename(elder, "pdf")
-    doc = SimpleDocTemplate(str(out), pagesize=A4,
-                            rightMargin=20, leftMargin=20, topMargin=30, bottomMargin=30)
-    styles = getSampleStyleSheet()
-    title_style = ParagraphStyle("title", parent=styles["Title"], alignment=2 if lang == "he" else 0)
-    body = ParagraphStyle("body", parent=styles["Normal"], alignment=2 if lang == "he" else 0, fontSize=10)
+    doc = SimpleDocTemplate(str(out), pagesize=A4, rightMargin=28, leftMargin=28,
+                            topMargin=32, bottomMargin=32)
+    align = 2 if he else 0
+    title_style = ParagraphStyle("title", fontName=font_name, fontSize=18,
+                                 alignment=align, leading=22,
+                                 textColor=colors.HexColor("#124437"))
+    body = ParagraphStyle("body", fontName=font_name, fontSize=11,
+                          alignment=align, leading=16)
+    h2 = ParagraphStyle("h2", fontName=font_name, fontSize=13, alignment=align,
+                        leading=18, spaceBefore=12, spaceAfter=4,
+                        textColor=colors.HexColor("#155445"))
+
+    def he_table(headers, rows):
+        def order(cells):
+            return list(reversed(cells)) if he else cells
+        tdata = [order([R(h) for h in headers])]
+        tdata += [order([R(c) for c in row]) for row in rows]
+        tbl = Table(tdata, repeatRows=1, hAlign="RIGHT" if he else "LEFT")
+        tbl.setStyle(TableStyle([
+            ("FONTNAME", (0, 0), (-1, -1), font_name),
+            ("BACKGROUND", (0, 0), (-1, 0), colors.HexColor("#155445")),
+            ("TEXTCOLOR", (0, 0), (-1, 0), colors.whitesmoke),
+            ("GRID", (0, 0), (-1, -1), 0.3, colors.HexColor("#CBD5CF")),
+            ("FONTSIZE", (0, 0), (-1, -1), 9.5),
+            ("ALIGN", (0, 0), (-1, -1), "CENTER"),
+            ("ROWBACKGROUNDS", (0, 1), (-1, -1),
+             [colors.white, colors.HexColor("#F2F5F3")]),
+            ("TOPPADDING", (0, 0), (-1, -1), 5),
+            ("BOTTOMPADDING", (0, 0), (-1, -1), 5),
+        ]))
+        return tbl
 
     story = []
-    # Note: full RTL/Hebrew shaping in reportlab needs a Hebrew font; we leave
-    # the system default which may show Hebrew but not perfectly shaped.
-    story.append(Paragraph(f"{t('report_summary', lang)} - {elder['full_name']}", title_style))
-    story.append(Spacer(1, 12))
-    story.append(Paragraph(
-        f"{t('birth_date', lang)}: {elder.get('birth_date') or '-'} | "
-        f"{t('room_number', lang)}: {elder.get('room_number') or '-'} | "
-        f"{t('report_period_days', lang)}: {days_back}", body))
-    story.append(Spacer(1, 12))
+    story.append(Paragraph(R(f"{t('report_summary', lang)} — {elder['full_name']}"),
+                           title_style))
+    story.append(Spacer(1, 8))
+    story.append(Paragraph(R(
+        f"{t('birth_date', lang)}: {elder.get('birth_date') or '-'}   |   "
+        f"{t('room_number', lang)}: {elder.get('room_number') or '-'}   |   "
+        f"{t('report_period_days', lang)}: {days_back}"), body))
 
-    story.append(Paragraph(
-        f"<b>{t('items_scheduled', lang)}:</b> {data['total_items']} | "
-        f"<b>{t('executed_total', lang)}:</b> {data['done_items']} | "
-        f"<b>{t('completion_rate', lang)}:</b> {data['completion_rate']:.1f}%",
-        body))
-    story.append(Spacer(1, 16))
+    # ---- general statistics ----
+    story.append(Paragraph(R("נתונים כלליים" if he else "Summary"), h2))
+    story.append(he_table(
+        [("נתון" if he else "Metric"), ("ערך" if he else "Value")],
+        [[t("items_scheduled", lang), str(data["total_items"])],
+         [t("executed_total", lang), str(data["done_items"])],
+         [t("completion_rate", lang), f"{data['completion_rate']:.1f}%"]]))
 
-    if not data["items"].empty:
-        rows = [[
-            t("plan_for_date", lang).strip(),
-            t("time_morning", lang).split()[0],
-            t("nav_profile", lang),
-            t("duration_min", lang),
-            t("executed", lang),
-        ]]
-        for _, r in data["items"].iterrows():
-            rows.append([
-                str(r["plan_date"]),
-                r["time_slot"] or "",
-                str(r[name_field] or r["activity_code"])[:30],
-                str(r["duration_min"] or ""),
-                "✓" if r["executed"] else "—",
-            ])
-        tbl = Table(rows, repeatRows=1)
-        tbl.setStyle(TableStyle([
-            ("BACKGROUND", (0, 0), (-1, 0), colors.HexColor("#444")),
-            ("TEXTCOLOR", (0, 0), (-1, 0), colors.whitesmoke),
-            ("GRID", (0, 0), (-1, -1), 0.25, colors.grey),
-            ("FONTSIZE", (0, 0), (-1, -1), 8),
-            ("ALIGN", (0, 0), (-1, -1), "CENTER"),
-        ]))
-        story.append(tbl)
+    # ---- participation by category (aggregated statistics, not every item) ----
+    cat_rows = conn.execute("""
+        SELECT COALESCE(ka.category, ke.type, 'general') AS cat,
+               COUNT(*) AS sched,
+               COALESCE(SUM(pi.executed), 0) AS done
+        FROM plan_items pi JOIN daily_plans dp ON dp.id = pi.plan_id
+        LEFT JOIN kb_activities ka ON ka.code = pi.activity_code
+        LEFT JOIN kb_exercises ke ON ke.code = pi.activity_code
+        WHERE dp.elder_id = ? AND dp.plan_date >= ?
+          AND pi.activity_code NOT LIKE 'MEAL_%'
+        GROUP BY cat ORDER BY sched DESC
+    """, (elder_id, data["cutoff"])).fetchall()
+    if cat_rows:
+        story.append(Paragraph(R("השתתפות לפי קטגוריה" if he
+                                 else "Participation by category"), h2))
+        rows = []
+        for r in cat_rows:
+            sched, done = r["sched"], r["done"]
+            pct = f"{(done / sched * 100):.0f}%" if sched else "—"
+            rows.append([_category_he(r["cat"], _labels) if he else (r["cat"] or ""),
+                         str(sched), str(done), pct])
+        story.append(he_table(
+            [("קטגוריה" if he else "Category"),
+             (t("items_scheduled", lang)), (t("executed_total", lang)),
+             (t("completion_rate", lang))], rows))
+
+    # ---- latest measurements (statistics) ----
+    meas = data["measurements"]
+    if not meas.empty:
+        story.append(Paragraph(R("מדדים אחרונים" if he else "Latest measurements"), h2))
+        mrows = []
+        for tc, grp in meas.groupby("test_code"):
+            last = grp.sort_values("measurement_date").iloc[-1]
+            val = last["score"]
+            mx = last["max_score"]
+            val_s = f"{val:g}" + (f" / {mx:g}" if pd.notna(mx) and mx else "")
+            label = _TEST_HE.get(tc, tc) if he else tc
+            mrows.append([label, val_s, str(last["measurement_date"])])
+        story.append(he_table(
+            [("מדד" if he else "Test"), ("ערך" if he else "Value"),
+             ("תאריך" if he else "Date")], mrows))
 
     doc.build(story)
     return str(out)
