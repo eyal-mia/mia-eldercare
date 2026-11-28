@@ -661,6 +661,20 @@ h4 { font-size: 1.08rem !important; font-weight: 700 !important; margin-top: .4r
 .flag-badge { display: inline-flex; align-items: center; gap: 6px; font-weight: 600;
   font-size: .82rem; color: var(--ink-2); background: var(--soft);
   border-radius: 999px; padding: 3px 10px; }
+.flag-banner-head { display: flex; align-items: center; gap: 9px; margin: 2px 0 8px;
+  font-size: 1.05rem; }
+.flag-banner-head .fc-name { font-weight: 700; color: var(--ink); }
+.flag-banner-head .fc-room { color: var(--muted); font-size: .82rem; }
+/* a small inline flag next to a resident's name */
+.name-flag { margin-inline-start: 8px; vertical-align: -1px; }
+
+/* management-screen active-flags summary list */
+.flag-sumlist { margin: 4px 0 10px; }
+.flag-sumrow { display: flex; align-items: center; gap: 8px; padding: 7px 10px;
+  border: 1px solid var(--line); border-radius: var(--r-sm); margin-bottom: 6px;
+  background: var(--card); color: var(--ink-2); font-size: .92rem; }
+.flag-sumrow b { color: var(--ink); }
+.flag-sumrow .fc-room { color: var(--muted); font-size: .8rem; }
 </style>
 """
 

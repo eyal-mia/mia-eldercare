@@ -698,10 +698,19 @@ def view_caregiver(LANG: str):
         _meta.append(age)
     _meta.append(_esc(t(elder['gender'] or 'other', LANG)))
     _meta.append(_esc(SUPPORTED.get(elder['primary_language'], '-')))
+    # flag marker next to the name when this resident has an active (visible) flag
+    _fvis = _flags.visible_colors(st.session_state.get("current_user_profile", "director"))
+    _efl = [fr for fr in _flags.flags_for_elder(conn, elder_id)
+            if fr["flag_color"] in _fvis]
+    _flagmark = ""
+    if _efl:
+        _topfl = max(_efl, key=lambda fr: fr["severity"])
+        _flagmark = (f"<span class='name-flag'>{styling.flag_html(_topfl['flag_color'])}"
+                     f"</span>")
     st.markdown(
         f"""<div class="eldercare-header">
         <div class="eh-avatar" aria-hidden="true">{_esc(_initials(elder['full_name']))}</div>
-        <div class="eh-body"><h2>{_esc(elder['full_name'])}</h2>
+        <div class="eh-body"><h2>{_esc(elder['full_name'])}{_flagmark}</h2>
         <div class="subtitle">{''.join(f'<span class="eh-chip">{m}</span>' for m in _meta)}</div>
         </div></div>""",
         unsafe_allow_html=True,
@@ -2327,6 +2336,9 @@ def view_manager(LANG: str):
         cols[2].metric(t("items_scheduled", LANG), items_total)
         cols[3].metric(t("completion_rate", LANG), f"{rate:.0f}%")
 
+        # active condition-monitoring flags, at a glance
+        _render_flags_summary(conn, LANG)
+
         # ---- RESIDENT DIRECTORY: click a name → open that resident's page ----
         st.markdown(f"#### 👥 {t('manager_directory', LANG)}")
         st.caption(t("manager_open_resident", LANG))
@@ -3546,9 +3558,81 @@ def _flag_rows_html(conn, frs) -> str:
     return out
 
 
+def _row_source(r):
+    try:
+        return r["source_key"]
+    except (KeyError, IndexError):
+        return None
+
+
+def _render_flag_evidence(conn, elder_id, r, LANG):
+    """Show the raw data behind a flag — the 'reason' the flag links to — and,
+    where a dedicated screen exists, a button that jumps to it."""
+    src = _row_source(r)
+    step = r["time_step"]
+
+    # escalation (black) points at the red it stems from: use that red's source
+    if src == "escalation":
+        red = conn.execute(
+            "SELECT source_key FROM flag_events WHERE elder_id = ? AND time_step = ? "
+            "AND flag_color = 'red' AND source_key IS NOT NULL "
+            "AND source_key NOT IN ('escalation') ORDER BY severity DESC LIMIT 1",
+            (elder_id, step)).fetchone()
+        src = red["source_key"] if red else None
+
+    if src == "participation":
+        det = _flags.participation_detail(conn, elder_id, step)
+        if det:
+            done = sum(1 for d in det if d["done"])
+            st.caption(f"בוצעו {done} מתוך {len(det)} פעילויות בשבוע האחרון:")
+            for d in det[:14]:
+                st.markdown(("✅ " if d["done"] else "⬜ ")
+                            + f"{d['date']} · {_esc(d['name'])}")
+        else:
+            st.caption("אין נתוני פעילות בשבוע האחרון.")
+        if perms.can("track") and st.button(
+                "↩ " + t("flags_open_tracking", LANG), key=f"ev_tr_{r['id']}"):
+            st.session_state.elder_id = elder_id
+            st.session_state.view = "tracking"
+            st.rerun()
+
+    elif src == "instructor":
+        det = _flags.instructor_detail(conn, elder_id, step)
+        if det:
+            for d in det:
+                st.markdown(f"⭐ **{int(d['rating'])}/5** · {d['date']} · "
+                            f"{_esc(d['name'])}")
+                if d["review"]:
+                    st.markdown(f"> {_esc(d['review'])}")
+        else:
+            st.caption("אין חוות דעת מדריך/ה בשבוע האחרון.")
+        if perms.can("track") and st.button(
+                "↩ " + t("flags_open_tracking", LANG), key=f"ev_tr_{r['id']}"):
+            st.session_state.elder_id = elder_id
+            st.session_state.view = "tracking"
+            st.rerun()
+
+    elif src and (src in _flags.TEST_META or src in ("MOOD", "PHQ2")):
+        hist = _flags.measurement_history(conn, elder_id, src, step)
+        st.caption(f"מדד «{_flags.test_label(src)}» — מדידות אחרונות:")
+        for i, m in enumerate(hist):
+            unit = f" / {m['max']:g}" if m["max"] is not None else ""
+            arrow = ""
+            if i + 1 < len(hist):
+                prev = hist[i + 1]["score"]
+                if m["score"] > prev:
+                    arrow = " 🔺"
+                elif m["score"] < prev:
+                    arrow = " 🔻"
+            st.markdown(f"📈 {m['date']} · **{m['score']:g}**{unit}{arrow}")
+    else:
+        # unknown / older flag: show the detail text we stored
+        st.caption(_esc(r["detail_he"] or "אין נתונים נוספים."))
+
+
 def render_elder_flags_banner(conn, elder_id, LANG):
-    """A resident's own active flags, shown on their profile so staff can open a
-    resident and immediately see what raised the flag."""
+    """A resident's own active flags, shown on their profile so staff see what
+    raised each flag and can open the data behind it (the reason)."""
     profile = st.session_state.get("current_user_profile", "director")
     vis = _flags.visible_colors(profile)
     rows = [r for r in _flags.flags_for_elder(conn, elder_id)
@@ -3556,15 +3640,67 @@ def render_elder_flags_banner(conn, elder_id, LANG):
     if not rows:
         return
     top = max(rows, key=lambda r: r["severity"])
-    cls = _FLAG_CLS.get(top["flag_color"], "g")
     st.markdown(
-        f"<div class='flag-card {cls}'>"
-        f"<div class='fc-head'>{styling.flag_html(top['flag_color'])}"
+        f"<div class='flag-banner-head {_FLAG_CLS.get(top['flag_color'], 'g')}'>"
+        f"{styling.flag_html(top['flag_color'])}"
         f"<span class='fc-name'>דגלי מעקב פעילים</span>"
-        f"<span class='fc-room'>· צעד זמן {_esc(rows[0]['time_step'])}</span></div>"
-        f"{_flag_rows_html(conn, rows)}</div>",
-        unsafe_allow_html=True,
-    )
+        f"<span class='fc-room'>· צעד זמן {_esc(rows[0]['time_step'])}</span></div>",
+        unsafe_allow_html=True)
+    for r in rows:
+        cls = _FLAG_CLS.get(r["flag_color"], "g")
+        st.markdown(f"<div class='flag-card {cls}'>{_flag_rows_html(conn, [r])}</div>",
+                    unsafe_allow_html=True)
+        with st.expander("🔎 " + t("flags_show_evidence", LANG)):
+            _render_flag_evidence(conn, elder_id, r, LANG)
+
+
+def _render_flags_summary(conn, LANG):
+    """Compact active-flags overview for the management screen: counts by colour,
+    the most severe flagged residents, and a jump to the full board."""
+    profile = st.session_state.get("current_user_profile", "director")
+    vis = _flags.visible_colors(profile)
+    step = _flags.latest_step(conn)
+    rows = [r for r in _flags.active_flags(conn, step) if r["flag_color"] in vis] \
+        if step else []
+
+    st.markdown("---")
+    st.markdown("#### 🚩 " + t("flags_summary_title", LANG)
+                + (f"  ·  {_esc(step)}" if step else ""))
+
+    counts = {"black": 0, "red": 0, "yellow": 0, "green": 0}
+    residents: dict = {}
+    for r in rows:
+        counts[r["flag_color"]] = counts.get(r["flag_color"], 0) + 1
+        residents.setdefault(r["elder_id"], []).append(r)
+    labels = {"black": "שחור · מנהל/ת", "red": "אדום · מיידי",
+              "yellow": "צהוב · תשומת לב", "green": "ירוק · שיפור"}
+    tiles = ""
+    for col in ("black", "red", "yellow", "green"):
+        if col not in vis:
+            continue
+        active = " active-" + _FLAG_CLS[col] if counts[col] else ""
+        tiles += (f"<div class='flag-tile{active}'>{styling.flag_html(col, big=True)}"
+                  f"<div><div class='ft-n'>{counts[col]}</div>"
+                  f"<div class='ft-l'>{labels[col]}</div></div></div>")
+    st.markdown(f"<div class='flag-tiles'>{tiles}</div>", unsafe_allow_html=True)
+
+    if residents:
+        order = sorted(residents.items(),
+                       key=lambda kv: -max(r["severity"] for r in kv[1]))[:8]
+        lines = ""
+        for eid, frs in order:
+            top = max(frs, key=lambda r: r["severity"])
+            lines += (f"<div class='flag-sumrow'>{styling.flag_html(top['flag_color'])}"
+                      f"<b>{_esc(top['full_name'])}</b> "
+                      f"<span class='fc-room'>חדר {_esc(top['room_number'] or '-')}</span>"
+                      f" — {_esc(top['reason_he'])}</div>")
+        st.markdown(f"<div class='flag-sumlist'>{lines}</div>", unsafe_allow_html=True)
+    else:
+        st.caption("אין דגלים פעילים.")
+
+    if st.button("➜ " + t("flags_open_board", LANG), key="mgr_open_flags"):
+        st.session_state.view = "flags"
+        st.rerun()
 
 
 def _render_flag_rules_editor(conn, org_id, LANG):

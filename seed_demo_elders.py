@@ -46,7 +46,7 @@ DEMO_FLAG_CASES = {
     1: {"part": 72, "instructor": True},                     # 🟡 instructor concern
     2: {"part": 70, "metric": ("BARTHEL", 0.75)},            # 🔴 functional decline
     3: {"part": 72, "mood": 3},                              # 🔴 low mood
-    4: {"part": 70, "metric": ("MMSE", 0.70), "black": True},# ⚫ sustained decline
+    4: {"part": 70, "metric": ("MMSE", 0.65), "black": True},# ⚫ severe decline (>30%)
     5: {"part": 80, "metric": ("BARTHEL", 1.18)},            # 🟢 improvement
     6: {"part": 42},                                          # 🟡 low participation
     7: {"part": 96},                                          # 🟢 high engagement
@@ -1829,8 +1829,9 @@ def seed(verbose: bool = True) -> None:
             _set_instructor_concern(conn, elder_id, today)
 
     # --- condition-monitoring FLAGS -----------------------------------------
-    # seed the facility-wide default rules, then evaluate YESTERDAY and TODAY so
-    # the dashboard is populated and a sustained red can escalate to black.
+    # seed the facility-wide default rules + example definitions, then evaluate
+    # the current step. Black is severity-based (a steep decline), so the spread
+    # is correct on any day the demo is opened — no cross-step history needed.
     org_ids = [r["id"] for r in conn.execute("SELECT id FROM organizations").fetchall()]
     # reset system-owned facility defaults so they always match the code catalog
     # (manager edits set a different updated_by and are preserved)
@@ -1850,9 +1851,7 @@ def seed(verbose: bool = True) -> None:
         for _col, _txt in _EXAMPLE_FLAG_NOTES.items():
             if not flags.read_flag_note(conn, _oid, None, _col):
                 flags.set_flag_note(conn, _oid, None, _col, _txt, "system")
-    today = dt.date.today()
-    flags.evaluate_all_flags(conn, (today - dt.timedelta(days=1)).isoformat())
-    flag_summary = flags.evaluate_all_flags(conn, today.isoformat())
+    flag_summary = flags.evaluate_all_flags(conn, dt.date.today().isoformat())
     print(f"Flags evaluated for {flag_summary['time_step']}: {flag_summary['counts']}")
 
     conn.close()

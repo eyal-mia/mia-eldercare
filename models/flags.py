@@ -80,9 +80,9 @@ SIGNALS = {
     },
     "red_persist": {
         "color": "black", "target": "manager",
-        "threshold": 2.0, "kind": "steps",
-        "label": "החמרה מתמשכת — מחייב מנהל/ת",
-        "desc": "דגל אדום נמשך על פני מספר צעדי זמן — מוסלם לטיפול מנהל/ת המסגרת.",
+        "threshold": 30.0, "kind": "percent_drop",
+        "label": "החמרה חריפה — מחייב מנהל/ת",
+        "desc": "ירידה חריפה במדד (מעל סף ההחמרה) — הדגל האדום הוסלם לטיפול מנהל/ת המסגרת.",
     },
     "improvement": {
         "color": "green", "target": "all",
@@ -299,20 +299,6 @@ def _pct_change_good(latest, prev, higher_is_better) -> float:
 # ---------------------------------------------------------------------------
 # evaluation
 # ---------------------------------------------------------------------------
-def _prev_step(time_step: str) -> str:
-    return (dt.date.fromisoformat(time_step) - dt.timedelta(days=1)).isoformat()
-
-
-def _had_red_prev(conn, elder_id, time_step: str) -> bool:
-    prev = _prev_step(time_step)
-    row = conn.execute(
-        "SELECT 1 FROM flag_events WHERE elder_id = ? AND time_step = ? "
-        "AND flag_color IN ('red', 'black') LIMIT 1",
-        (elder_id, prev),
-    ).fetchone()
-    return row is not None
-
-
 def evaluate_flags_for_elder(conn, elder_id, time_step: str, org_id=None) -> list:
     """Compute every signal for one resident at one time step and (re)write its
     flag_events rows. Returns the list of raised events (as dicts)."""
@@ -324,13 +310,13 @@ def evaluate_flags_for_elder(conn, elder_id, time_step: str, org_id=None) -> lis
 
     events: list[dict] = []
 
-    def add(signal_key, reason, detail, value, threshold):
+    def add(signal_key, reason, detail, value, threshold, source=None):
         sig = SIGNALS[signal_key]
         events.append({
             "signal_key": signal_key, "flag_color": sig["color"],
             "severity": SEVERITY[sig["color"]], "target_role": sig["target"],
             "reason_he": reason, "detail_he": detail,
-            "value": value, "threshold": threshold,
+            "value": value, "threshold": threshold, "source": source,
         })
 
     # --- yellow: low participation -----------------------------------------
@@ -344,7 +330,7 @@ def evaluate_flags_for_elder(conn, elder_id, time_step: str, org_id=None) -> lis
             f"בוצעו {part['done']} מתוך {part['total']} פעילויות. "
             f"בין שלא בוצעו: {examples}." if examples else
             f"בוצעו {part['done']} מתוך {part['total']} פעילויות.",
-            round(part["rate"], 1), r["threshold"])
+            round(part["rate"], 1), r["threshold"], source="participation")
 
     # --- yellow: instructor concern ----------------------------------------
     r = rule("instructor_concern")
@@ -355,7 +341,7 @@ def evaluate_flags_for_elder(conn, elder_id, time_step: str, org_id=None) -> lis
         add("instructor_concern",
             f"חוות דעת מדריך/ה: ציון נמוך {int(ins['min_rating'])}/5",
             f"המדריך/ה סימן/ה קושי בהשתתפות הדייר/ת.{rev}",
-            float(ins["min_rating"]), r["threshold"])
+            float(ins["min_rating"]), r["threshold"], source="instructor")
 
     # --- red: metric decline -----------------------------------------------
     r = rule("metric_decline")
@@ -376,7 +362,7 @@ def evaluate_flags_for_elder(conn, elder_id, time_step: str, org_id=None) -> lis
             add("metric_decline",
                 f"ירידה במדד «{label}»: מ-{prev:g} ל-{latest:g} ({drop:.0f}%-)",
                 f"המדד {label} הידרדר בין שתי המדידות האחרונות. מומלץ בירור מקצועי.",
-                round(drop, 1), r["threshold"])
+                round(drop, 1), r["threshold"], source=code)
 
     # --- red: low mood / mental difficulty ---------------------------------
     r = rule("low_mood")
@@ -400,12 +386,12 @@ def evaluate_flags_for_elder(conn, elder_id, time_step: str, org_id=None) -> lis
                 f"קושי נפשי: מצב רוח נמוך {mood_v:g}/10",
                 "מצב הרוח הנמדד נמוך. מומלץ שיחה והערכה של הצוות המקצועי."
                 + (f" שאלון PHQ-2: {phq_v:g}." if phq_v is not None else ""),
-                float(mood_v), r["threshold"])
+                float(mood_v), r["threshold"], source="MOOD")
         elif phq_v is not None and phq_v >= 5:
             add("low_mood",
                 f"קושי נפשי: שאלון דיכאון PHQ-2 גבוה ({phq_v:g})",
                 "שאלון הדיכאון מצביע על מצוקה. מומלץ הערכה של הצוות המקצועי.",
-                float(phq_v), 5.0)
+                float(phq_v), 5.0, source="PHQ2")
 
     # --- green: improvement ------------------------------------------------
     r = rule("improvement")
@@ -424,24 +410,25 @@ def evaluate_flags_for_elder(conn, elder_id, time_step: str, org_id=None) -> lis
             add("improvement",
                 f"שיפור במדד «{label}»: מ-{prev:g} ל-{latest:g} ({gain:.0f}%+)",
                 f"המדד {label} השתפר בין שתי המדידות האחרונות.",
-                round(gain, 1), r["threshold"])
+                round(gain, 1), r["threshold"], source=code)
         elif part["rate"] is not None and part["total"] >= 3 \
                 and part["rate"] >= GREEN_PARTICIPATION:
             add("improvement",
                 f"השתתפות גבוהה: {part['rate']:.0f}% מהפעילויות בוצעו",
                 f"בוצעו {part['done']} מתוך {part['total']} פעילויות בשבוע האחרון.",
-                round(part["rate"], 1), GREEN_PARTICIPATION)
+                round(part["rate"], 1), GREEN_PARTICIPATION, source="participation")
 
-    # --- black: escalation of a persisting red -----------------------------
+    # --- black: a red that worsened to a critical level (severe decline) ----
+    # "stems from a worsening of the red flag": a functional/cognitive decline
+    # steep enough to cross the severe threshold is escalated to the manager.
     r = rule("red_persist")
-    has_red_now = any(e["flag_color"] == "red" for e in events)
-    if r["enabled"] and has_red_now and _had_red_prev(conn, elder_id, time_step):
-        reds = [e["reason_he"] for e in events if e["flag_color"] == "red"]
+    if r["enabled"] and worst_test is not None and worst_test[4] >= r["threshold"]:
+        code, label, latest, prev, drop = worst_test
         add("red_persist",
-            "החמרה מתמשכת — דגל אדום נמשך מעבר לצעד זמן אחד",
-            "הדגל האדום לא נפתר מהצעד הקודם ומחייב התערבות מנהל/ת המסגרת. "
-            + (" | ".join(reds)),
-            None, r["threshold"])
+            f"החמרה חריפה — ירידה של {drop:.0f}% במדד «{label}» מחייבת מנהל/ת",
+            f"הירידה במדד {label} מ-{prev:g} ל-{latest:g} חצתה את סף ההחמרה החריפה "
+            f"({r['threshold']:.0f}%) ומוסלמת לטיפול מנהל/ת המסגרת.",
+            round(drop, 1), r["threshold"], source="escalation")
 
     # --- persist: replace this step's rows for the resident ----------------
     conn.execute("DELETE FROM flag_events WHERE elder_id = ? AND time_step = ?",
@@ -449,11 +436,11 @@ def evaluate_flags_for_elder(conn, elder_id, time_step: str, org_id=None) -> lis
     for e in events:
         conn.execute(
             "INSERT INTO flag_events (elder_id, time_step, flag_color, signal_key, "
-            "severity, target_role, reason_he, detail_he, value, threshold) "
-            "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+            "severity, target_role, reason_he, detail_he, value, threshold, source_key) "
+            "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
             (elder_id, time_step, e["flag_color"], e["signal_key"], e["severity"],
              e["target_role"], e["reason_he"], e["detail_he"], e["value"],
-             e["threshold"]),
+             e["threshold"], e.get("source")),
         )
     conn.commit()
     return events
@@ -509,3 +496,62 @@ def flags_for_elder(conn, elder_id, time_step: str | None = None) -> list:
 
 def visible_colors(profile: str) -> set:
     return {c for c, who in COLOR_VISIBLE_TO.items() if profile in who}
+
+
+# ---------------------------------------------------------------------------
+# evidence behind a flag (links a flag to its reason)
+# ---------------------------------------------------------------------------
+def participation_detail(conn, elder_id, time_step: str, window=WINDOW_DAYS) -> list:
+    """Per-activity executed/missed rows over the window — the data behind a
+    participation flag."""
+    end = dt.date.fromisoformat(time_step)
+    start = (end - dt.timedelta(days=window - 1)).isoformat()
+    rows = conn.execute(
+        "SELECT dp.plan_date AS d, pi.activity_code AS code, pi.executed AS done "
+        "FROM daily_plans dp JOIN plan_items pi ON pi.plan_id = dp.id "
+        "WHERE dp.elder_id = ? AND dp.plan_date BETWEEN ? AND ? "
+        "AND pi.activity_code NOT LIKE 'MEAL_%' "
+        "ORDER BY dp.plan_date DESC, pi.start_time",
+        (elder_id, start, time_step),
+    ).fetchall()
+    return [{"date": r["d"], "name": _name_of(conn, r["code"]),
+             "done": bool(r["done"])} for r in rows]
+
+
+def instructor_detail(conn, elder_id, time_step: str, window=WINDOW_DAYS) -> list:
+    """Instructor ratings + reviews over the window — the data behind an
+    instructor-concern flag."""
+    end = dt.date.fromisoformat(time_step)
+    start = (end - dt.timedelta(days=window - 1)).isoformat()
+    rows = conn.execute(
+        "SELECT dp.plan_date AS d, pi.activity_code AS code, "
+        "pi.instructor_rating AS rating, pi.instructor_review AS review, "
+        "pi.updated_by AS who "
+        "FROM daily_plans dp JOIN plan_items pi ON pi.plan_id = dp.id "
+        "WHERE dp.elder_id = ? AND dp.plan_date BETWEEN ? AND ? "
+        "AND pi.instructor_rating IS NOT NULL "
+        "ORDER BY pi.instructor_rating, dp.plan_date DESC",
+        (elder_id, start, time_step),
+    ).fetchall()
+    return [{"date": r["d"], "name": _name_of(conn, r["code"]),
+             "rating": r["rating"], "review": r["review"], "who": r["who"]}
+            for r in rows]
+
+
+def measurement_history(conn, elder_id, test_code, time_step: str, limit=6) -> list:
+    """Recent readings for a test (newest first) — the data behind a metric flag."""
+    rows = conn.execute(
+        "SELECT measurement_date AS d, score, max_score FROM measurements "
+        "WHERE elder_id = ? AND test_code = ? AND measurement_date <= ? "
+        "AND score IS NOT NULL ORDER BY measurement_date DESC, id DESC LIMIT ?",
+        (elder_id, test_code, time_step, limit),
+    ).fetchall()
+    return [{"date": r["d"], "score": r["score"], "max": r["max_score"]} for r in rows]
+
+
+def test_label(test_code: str) -> str:
+    meta = TEST_META.get(test_code)
+    if meta:
+        return meta[0]
+    return {"MOOD": "מצב רוח (MOOD)", "PHQ2": "שאלון דיכאון PHQ-2"}.get(
+        test_code, test_code)

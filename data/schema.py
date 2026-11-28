@@ -286,6 +286,7 @@ DDL = [
         detail_he       TEXT,            -- longer evidence (value vs threshold, examples)
         value           REAL,
         threshold       REAL,
+        source_key      TEXT,            -- where the reason lives: 'participation' / 'instructor' / a test_code / 'escalation'
         created_at      TEXT DEFAULT CURRENT_TIMESTAMP,
         UNIQUE(elder_id, time_step, signal_key)
     )
@@ -478,6 +479,12 @@ def init_database() -> None:
     dp_cols = {r[1] for r in cur.fetchall()}
     if "generated_by" not in dp_cols:
         cur.execute("ALTER TABLE daily_plans ADD COLUMN generated_by TEXT")
+
+    # migration: flag_events — source_key (links a flag to the data behind it)
+    cur.execute("PRAGMA table_info(flag_events)")
+    fe_cols = {r[1] for r in cur.fetchall()}
+    if fe_cols and "source_key" not in fe_cols:
+        cur.execute("ALTER TABLE flag_events ADD COLUMN source_key TEXT")
 
     # retire the removed 'sheltered_housing' residence type (bad Hebrew term) —
     # fold it into 'assisted_living' (דיור מוגן), which is the same thing.
