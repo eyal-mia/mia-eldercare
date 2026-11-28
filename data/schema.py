@@ -256,6 +256,21 @@ DDL = [
         UNIQUE(organization_id, elder_id, signal_key)
     )
     """,
+    # flag_notes: the manager's own FREE-TEXT definition of what a flag colour
+    # means — written at facility level (elder_id NULL) and/or per resident.
+    # Pure human guidance shown next to the flag; it does not drive the engine.
+    """
+    CREATE TABLE IF NOT EXISTS flag_notes (
+        id              INTEGER PRIMARY KEY AUTOINCREMENT,
+        organization_id INTEGER REFERENCES organizations(id),
+        elder_id        INTEGER REFERENCES elders(id) ON DELETE CASCADE,  -- NULL = facility-wide
+        flag_color      TEXT NOT NULL,   -- yellow / red / black / green
+        note_he         TEXT,
+        updated_by      TEXT,
+        updated_at      TEXT DEFAULT CURRENT_TIMESTAMP,
+        UNIQUE(organization_id, elder_id, flag_color)
+    )
+    """,
     # flag_events: a flag raised for one resident at one time step. Flags stay
     # until the NEXT time step is evaluated (that re-computes the step's rows).
     """

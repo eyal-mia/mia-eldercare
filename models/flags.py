@@ -134,6 +134,52 @@ def resolve_rule(conn, org_id, elder_id, signal_key) -> dict:
     return {"enabled": enabled, "threshold": threshold, "description": desc}
 
 
+def get_flag_note(conn, org_id, elder_id, color) -> str | None:
+    """The manager's free-text definition for a flag colour: the resident's own
+    note if set, otherwise the facility note."""
+    for eid in (elder_id, None):
+        row = conn.execute(
+            "SELECT note_he FROM flag_notes WHERE organization_id IS ? "
+            "AND elder_id IS ? AND flag_color = ?", (org_id, eid, color),
+        ).fetchone()
+        if row is not None and (row["note_he"] or "").strip():
+            return row["note_he"].strip()
+    return None
+
+
+def read_flag_note(conn, org_id, elder_id, color) -> str:
+    """The note stored at THIS exact level (for editing), '' if none."""
+    row = conn.execute(
+        "SELECT note_he FROM flag_notes WHERE organization_id IS ? "
+        "AND elder_id IS ? AND flag_color = ?", (org_id, elder_id, color),
+    ).fetchone()
+    return (row["note_he"] if row and row["note_he"] else "")
+
+
+def set_flag_note(conn, org_id, elder_id, color, note_he, updated_by="מנהל/ת") -> None:
+    note_he = (note_he or "").strip()
+    row = conn.execute(
+        "SELECT id FROM flag_notes WHERE organization_id IS ? AND elder_id IS ? "
+        "AND flag_color = ?", (org_id, elder_id, color),
+    ).fetchone()
+    if not note_he:
+        if row:
+            conn.execute("DELETE FROM flag_notes WHERE id = ?", (row["id"],))
+            conn.commit()
+        return
+    if row:
+        conn.execute(
+            "UPDATE flag_notes SET note_he = ?, updated_by = ?, "
+            "updated_at = CURRENT_TIMESTAMP WHERE id = ?",
+            (note_he, updated_by, row["id"]))
+    else:
+        conn.execute(
+            "INSERT INTO flag_notes (organization_id, elder_id, flag_color, "
+            "note_he, updated_by) VALUES (?, ?, ?, ?, ?)",
+            (org_id, elder_id, color, note_he, updated_by))
+    conn.commit()
+
+
 def seed_facility_defaults(conn, org_id, updated_by="system") -> int:
     """Insert facility-wide default rows for every signal (idempotent). Gives the
     manager a concrete set of thresholds to edit on the 'הגדרת דגלים' screen."""

@@ -3527,15 +3527,22 @@ def _upsert_flag_rule(conn, org_id, elder_id, key, color, threshold, enabled, de
     conn.commit()
 
 
-def _flag_rows_html(frs) -> str:
-    """Reason + evidence + routing for a list of a resident's flag rows."""
+def _flag_rows_html(conn, frs) -> str:
+    """Reason + evidence + routing for a list of a resident's flag rows, plus the
+    manager's free-text definition for that flag colour (resident note if set,
+    otherwise the facility note)."""
     out = ""
     for r in frs:
         route = _flags.TARGET_HE.get(r["target_role"], "")
+        org = _flags._org_of(conn, r["elder_id"])
+        note = _flags.get_flag_note(conn, org, r["elder_id"], r["flag_color"])
+        note_html = (f"<div class='fc-note'>📝 הגדרה: {_esc(note)}</div>"
+                     if note else "")
         out += (f"<div class='fc-reason'>{styling.flag_html(r['flag_color'])} "
                 f"{_esc(r['reason_he'])}</div>"
                 f"<div class='fc-detail'>{_esc(r['detail_he'] or '')}"
-                f"<br><span class='fc-route'>↪ מופנה אל: {_esc(route)}</span></div>")
+                f"<br><span class='fc-route'>↪ מופנה אל: {_esc(route)}</span></div>"
+                f"{note_html}")
     return out
 
 
@@ -3555,7 +3562,7 @@ def render_elder_flags_banner(conn, elder_id, LANG):
         f"<div class='fc-head'>{styling.flag_html(top['flag_color'])}"
         f"<span class='fc-name'>דגלי מעקב פעילים</span>"
         f"<span class='fc-room'>· צעד זמן {_esc(rows[0]['time_step'])}</span></div>"
-        f"{_flag_rows_html(rows)}</div>",
+        f"{_flag_rows_html(conn, rows)}</div>",
         unsafe_allow_html=True,
     )
 
@@ -3584,9 +3591,26 @@ def _render_flag_rules_editor(conn, org_id, LANG):
                     desc = c[2].text_input(t("flags_meaning", LANG),
                                            value=rule["description"], key=f"ffd_{key}")
                     vals[key] = (en, th, desc, sig["color"])
+                st.markdown("---")
+                st.markdown("##### 📝 " + t("flags_free_text", LANG))
+                st.caption(t("flags_free_text_help", LANG))
+                fnotes = {}
+                for color in ("green", "yellow", "red", "black"):
+                    st.markdown(
+                        f"{styling.flag_html(color)} <b>דגל {_flags.COLOR_HE[color]}</b>",
+                        unsafe_allow_html=True)
+                    fnotes[color] = st.text_area(
+                        t("flags_free_text", LANG),
+                        value=_flags.read_flag_note(conn, org_id, None, color),
+                        key=f"ffnote_{color}", height=70,
+                        placeholder=t("flags_free_text_ph", LANG),
+                        label_visibility="collapsed")
                 if st.form_submit_button("💾 " + t("save", LANG), type="primary"):
                     for key, (en, th, desc, color) in vals.items():
                         _upsert_flag_rule(conn, org_id, None, key, color, th, en, desc)
+                    for color, txt in fnotes.items():
+                        _flags.set_flag_note(conn, org_id, None, color, txt,
+                                             _current_user() or "מנהל/ת")
                     st.success(t("flags_saved", LANG))
                     st.rerun()
 
@@ -3623,6 +3647,22 @@ def _render_flag_rules_editor(conn, org_id, LANG):
                         _THRESH_LABEL.get(sig["kind"], "סף"),
                         value=float(eff["threshold"]), step=1.0, key=f"frth_{key}_{eid}")
                     vals[key] = (use_ov, en, th, sig["color"])
+                st.markdown("---")
+                st.markdown("##### 📝 " + t("flags_free_text", LANG))
+                st.caption(t("flags_free_text_resident_help", LANG))
+                rnotes = {}
+                for color in ("green", "yellow", "red", "black"):
+                    fac = _flags.read_flag_note(conn, org_id, None, color)
+                    hint = (t("flags_free_text_ph", LANG) if not fac
+                            else "המסגרת: " + fac)
+                    st.markdown(
+                        f"{styling.flag_html(color)} <b>דגל {_flags.COLOR_HE[color]}</b>",
+                        unsafe_allow_html=True)
+                    rnotes[color] = st.text_area(
+                        t("flags_free_text", LANG),
+                        value=_flags.read_flag_note(conn, org_id, eid, color),
+                        key=f"frnote_{color}_{eid}", height=70,
+                        placeholder=hint, label_visibility="collapsed")
                 if st.form_submit_button("💾 " + t("save", LANG), type="primary"):
                     for key, (use_ov, en, th, color) in vals.items():
                         if use_ov:
@@ -3631,6 +3671,9 @@ def _render_flag_rules_editor(conn, org_id, LANG):
                             conn.execute(
                                 "DELETE FROM flag_rules WHERE elder_id = ? "
                                 "AND signal_key = ?", (eid, key))
+                    for color, txt in rnotes.items():
+                        _flags.set_flag_note(conn, org_id, eid, color, txt,
+                                             _current_user() or "מנהל/ת")
                     conn.commit()
                     st.success(t("flags_saved", LANG))
                     st.rerun()
@@ -3702,7 +3745,7 @@ def view_flags(LANG: str):
             f"<div class='fc-head'>{styling.flag_html(top['flag_color'])}"
             f"<span class='fc-name'>{_esc(frs[0]['full_name'])}</span>"
             f"<span class='fc-room'>· חדר {_esc(room)}</span></div>"
-            f"{_flag_rows_html(frs)}</div>",
+            f"{_flag_rows_html(conn, frs)}</div>",
             unsafe_allow_html=True)
         if st.button(t("flags_open_resident", LANG), key=f"flag_open_{eid}",
                      icon=":material/arrow_back:"):

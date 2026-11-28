@@ -1838,6 +1838,18 @@ def seed(verbose: bool = True) -> None:
     conn.commit()
     for _oid in org_ids:
         flags.seed_facility_defaults(conn, _oid)
+    # example free-text flag definitions (facility level) so the feature ships
+    # populated; only added when the manager hasn't written their own.
+    _EXAMPLE_FLAG_NOTES = {
+        "green": "שיפור במצב — כדאי לתעד מה עבד, להמשיך באותו כיוון ולשתף את המשפחה.",
+        "yellow": "סימן מוקדם — המדריך/ה והצוות המקצועי ייתנו תשומת לב מוגברת בימים הקרובים ויבדקו מה השתנה.",
+        "red": "ירידה בתפקוד או במצב הנפשי — לעדכן את האחות התורנית ואת העו\"ס עוד באותו יום ולשקול בדיקת רופא.",
+        "black": "החמרה שלא נפתרה — מנהל/ת המסגרת מעורב/ת אישית: זימון הערכה רב-מקצועית ועדכון המשפחה.",
+    }
+    for _oid in org_ids:
+        for _col, _txt in _EXAMPLE_FLAG_NOTES.items():
+            if not flags.read_flag_note(conn, _oid, None, _col):
+                flags.set_flag_note(conn, _oid, None, _col, _txt, "system")
     today = dt.date.today()
     flags.evaluate_all_flags(conn, (today - dt.timedelta(days=1)).isoformat())
     flag_summary = flags.evaluate_all_flags(conn, today.isoformat())

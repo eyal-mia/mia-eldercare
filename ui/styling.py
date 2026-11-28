@@ -655,6 +655,9 @@ h4 { font-size: 1.08rem !important; font-weight: 700 !important; margin-top: .4r
 .flag-card .fc-detail { color: var(--muted); font-size: .9rem; line-height: 1.5; }
 .flag-card .fc-route { display: inline-block; margin-top: 7px; font-size: .78rem;
   background: var(--soft); color: var(--ink-2); border-radius: 999px; padding: 2px 10px; }
+.flag-card .fc-note { margin: 8px 0 2px; padding: 8px 11px; border-radius: var(--r-sm);
+  background: var(--brand-50); color: var(--accent-text); font-size: .9rem;
+  line-height: 1.5; border: 1px dashed var(--brand-200); }
 .flag-badge { display: inline-flex; align-items: center; gap: 6px; font-weight: 600;
   font-size: .82rem; color: var(--ink-2); background: var(--soft);
   border-radius: 999px; padding: 3px 10px; }
