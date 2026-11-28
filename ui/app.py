@@ -615,9 +615,6 @@ def view_caregiver(LANG: str):
     elder = conn.execute("SELECT * FROM elders WHERE id = ?", (elder_id,)).fetchone()
     profile = conn.execute("SELECT * FROM elder_profile WHERE elder_id = ?", (elder_id,)).fetchone()
 
-    # condition-monitoring flags for THIS resident (what raised the flag)
-    render_elder_flags_banner(conn, elder_id, LANG)
-
     # ---- ORGANIZATION (institution) details FIRST, then the resident box ----
     org = conn.execute("""
         SELECT o.* FROM organizations o
@@ -715,6 +712,9 @@ def view_caregiver(LANG: str):
         </div></div>""",
         unsafe_allow_html=True,
     )
+
+    # condition-monitoring flags — shown BELOW the institution + resident details
+    render_elder_flags_banner(conn, elder_id, LANG)
 
     # ---- participation summary (overall activity participation data) ----
     _pc = (dt.date.today() - dt.timedelta(days=30)).isoformat()
