@@ -291,6 +291,39 @@ DDL = [
         UNIQUE(elder_id, time_step, signal_key)
     )
     """,
+    # --- community programs & links ------------------------------------------
+    # facility_documents: uploaded activity-program files of the assisted-living
+    # facility (weekly schedules, program booklets, flyers). The bytes are kept
+    # in the DB so they survive on an ephemeral host.
+    """
+    CREATE TABLE IF NOT EXISTS facility_documents (
+        id              INTEGER PRIMARY KEY AUTOINCREMENT,
+        organization_id INTEGER REFERENCES organizations(id),
+        title           TEXT,
+        category        TEXT,       -- schedule / program / flyer / other
+        filename        TEXT,
+        mime            TEXT,
+        size            INTEGER,
+        data            BLOB,
+        uploaded_by     TEXT,
+        uploaded_at     TEXT DEFAULT CURRENT_TIMESTAMP
+    )
+    """,
+    # community_links: reference links to the municipality, community centre
+    # (מתנ"ס), senior-citizen association, etc.
+    """
+    CREATE TABLE IF NOT EXISTS community_links (
+        id              INTEGER PRIMARY KEY AUTOINCREMENT,
+        organization_id INTEGER REFERENCES organizations(id),
+        name            TEXT NOT NULL,
+        url             TEXT NOT NULL,
+        category        TEXT,       -- municipality / community_center / association / government / other
+        description     TEXT,
+        sort_order      INTEGER DEFAULT 0,
+        active          INTEGER DEFAULT 1,
+        created_at      TEXT DEFAULT CURRENT_TIMESTAMP
+    )
+    """,
 ]
 
 
@@ -443,6 +476,7 @@ def init_database() -> None:
         ("website",        "TEXT"),
         ("logo_emoji",     "TEXT"),
         ("institution_rules", "TEXT"),   # free-text rules, one per line
+        ("flag_policy",    "TEXT"),      # free-text policy: when flags appear / clear
     ]:
         if col not in org_cols:
             cur.execute(f"ALTER TABLE organizations ADD COLUMN {col} {ddl}")

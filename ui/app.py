@@ -305,6 +305,7 @@ NAV_ICONS = {
     "manager": ":material/monitoring:",
     "rules": ":material/rule:",
     "knowledge": ":material/menu_book:",
+    "resources": ":material/hub:",
     "staff": ":material/badge:",
     "accessibility": ":material/accessibility_new:",
 }
@@ -312,8 +313,8 @@ NAV_LABEL_KEYS = {
     "flags": "nav_flags",
     "caregiver": "nav_profile", "goals": "nav_goals", "weekly": "nav_weekly_plan",
     "daily": "nav_daily_plan", "tracking": "nav_tracking", "manager": "nav_admin",
-    "rules": "nav_rules", "knowledge": "nav_knowledge", "staff": "nav_staff",
-    "accessibility": "nav_accessibility",
+    "rules": "nav_rules", "knowledge": "nav_knowledge", "resources": "nav_resources",
+    "staff": "nav_staff", "accessibility": "nav_accessibility",
 }
 
 
@@ -417,10 +418,11 @@ with st.sidebar:
         _render_add_resident()
 
     # ----- GENERAL (institution-wide) DATA -----
-    if any(perms.can_view(v) for v in ("manager", "rules", "knowledge", "staff")):
+    if any(perms.can_view(v)
+           for v in ("manager", "rules", "knowledge", "resources", "staff")):
         st.markdown(f"<div class='sb-group'>{t('nav_group_general', LANG)}</div>",
                     unsafe_allow_html=True)
-    for _vk in ("manager", "rules", "knowledge", "staff"):
+    for _vk in ("manager", "rules", "knowledge", "resources", "staff"):
         _nav_button(_vk)
 
     st.markdown("<div class='sb-sep'></div>", unsafe_allow_html=True)
@@ -582,7 +584,7 @@ PAGE_ICONS = {
     "flags": "emoji_flags",
     "caregiver": "person", "goals": "flag", "weekly": "calendar_view_week",
     "daily": "today", "tracking": "task_alt", "manager": "monitoring",
-    "rules": "rule", "knowledge": "menu_book", "staff": "badge",
+    "rules": "rule", "knowledge": "menu_book", "resources": "hub", "staff": "badge",
     "accessibility": "accessibility_new",
 }
 
@@ -2787,6 +2789,174 @@ def view_knowledge(LANG: str):
 
 
 # =====================================================================
+# COMMUNITY PROGRAMS & LINKS  (🌐 תוכניות וקישורים)
+# =====================================================================
+_RES_DOC_CATS = {
+    "schedule": "🗓️ לוח פעילות שבועי", "program": "📘 תוכנית / חוברת",
+    "flyer": "📣 פלייר / הודעה", "other": "📎 אחר",
+}
+_RES_LINK_CATS = {
+    "municipality": "🏛️ עירייה", "community_center": "🎭 מתנ\"ס",
+    "association": "🤝 עמותה לקשיש", "government": "🏢 ממשלה / זכויות",
+    "other": "🔗 אחר",
+}
+_RES_LINK_COLOR = {
+    "municipality": "#2E68A8", "community_center": "#7A4FAA",
+    "association": "#1D6A56", "government": "#A15F0C", "other": "#56665F",
+}
+
+
+def _human_size(n) -> str:
+    try:
+        n = int(n or 0)
+    except (TypeError, ValueError):
+        return ""
+    for unit in ("B", "KB", "MB"):
+        if n < 1024 or unit == "MB":
+            return f"{n:.0f} {unit}" if unit == "B" else f"{n/1024:.1f} {unit}"
+        n /= 1024
+    return ""
+
+
+def view_resources(LANG: str):
+    conn = get_connection()
+    _page_header("resources", t('nav_resources', LANG), t("ph_resources", LANG))
+    can_manage = perms.can("manage_resources")
+    org_id = _flag_org_id(conn)
+
+    rtabs = st.tabs(["📄 " + t("res_tab_docs", LANG), "🔗 " + t("res_tab_links", LANG)])
+
+    # ---- facility activity-program documents (uploads) -------------------
+    with rtabs[0]:
+        st.caption(t("res_docs_help", LANG))
+        if can_manage:
+            with st.form("res_upload", clear_on_submit=True):
+                up = st.file_uploader(
+                    t("res_upload_label", LANG),
+                    type=["pdf", "xlsx", "xls", "docx", "doc", "png", "jpg",
+                          "jpeg", "csv", "txt", "pptx"])
+                uc = st.columns([2, 1.4])
+                title = uc[0].text_input(t("res_doc_title", LANG))
+                cat = uc[1].selectbox(t("res_doc_category", LANG),
+                                      options=list(_RES_DOC_CATS.keys()),
+                                      format_func=lambda k: _RES_DOC_CATS[k])
+                if st.form_submit_button("⬆️ " + t("res_upload_btn", LANG),
+                                         type="primary"):
+                    if up is not None:
+                        data = up.read()
+                        conn.execute(
+                            "INSERT INTO facility_documents (organization_id, title, "
+                            "category, filename, mime, size, data, uploaded_by) "
+                            "VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+                            (org_id, title.strip() or up.name, cat, up.name,
+                             up.type, len(data), data, _current_user() or ""))
+                        conn.commit()
+                        st.success(t("res_uploaded", LANG))
+                        st.rerun()
+                    else:
+                        st.warning(t("res_pick_file", LANG))
+        else:
+            st.caption("ℹ️ " + perms.NO_PERMISSION)
+
+        docs = conn.execute(
+            "SELECT id, title, category, filename, mime, size, uploaded_by, "
+            "uploaded_at FROM facility_documents WHERE organization_id IS ? "
+            "ORDER BY uploaded_at DESC", (org_id,)).fetchall()
+        if not docs:
+            st.info(t("res_no_docs", LANG))
+        for d in docs:
+            c1, c2, c3 = st.columns([7, 2, 1])
+            with c1:
+                meta = " · ".join(p for p in (
+                    _RES_DOC_CATS.get(d["category"], d["category"] or ""),
+                    _esc(d["filename"] or ""), _human_size(d["size"]),
+                    (f"העלה/תה {_esc(d['uploaded_by'])}" if d["uploaded_by"] else ""),
+                ) if p)
+                st.markdown(
+                    f"<div class='flag-sumrow'>📄 <b>{_esc(d['title'] or d['filename'])}"
+                    f"</b> <span class='fc-room'>{meta}</span></div>",
+                    unsafe_allow_html=True)
+            with c2:
+                blob = conn.execute(
+                    "SELECT data FROM facility_documents WHERE id = ?",
+                    (d["id"],)).fetchone()["data"]
+                st.download_button("⬇️ " + t("download", LANG), blob,
+                                   file_name=d["filename"] or "document",
+                                   mime=d["mime"] or "application/octet-stream",
+                                   key=f"resdl_{d['id']}", width="stretch")
+            with c3:
+                if can_manage and st.button("🗑️", key=f"resdel_{d['id']}",
+                                            help=t("delete", LANG)):
+                    conn.execute("DELETE FROM facility_documents WHERE id = ?",
+                                 (d["id"],))
+                    conn.commit()
+                    st.rerun()
+
+    # ---- community links -------------------------------------------------
+    with rtabs[1]:
+        st.caption(t("res_links_help", LANG))
+        links = conn.execute(
+            "SELECT * FROM community_links WHERE organization_id IS ? AND active = 1 "
+            "ORDER BY sort_order, id", (org_id,)).fetchall()
+        if not links:
+            st.info(t("res_no_links", LANG))
+        for s in links:
+            c1, c2 = st.columns([11, 1])
+            with c1:
+                cat = _RES_LINK_CATS.get(s["category"], s["category"] or "🔗 אחר")
+                color = _RES_LINK_COLOR.get(s["category"], "#56665F")
+                desc = (f"<div style='color:var(--muted);font-size:.9rem;"
+                        f"margin-top:.2rem;'>{_esc(s['description'])}</div>"
+                        if s["description"] else "")
+                st.markdown(
+                    f"<div style='padding:.6rem .9rem;background:var(--card);"
+                    f"border-inline-start:5px solid {color};border:1px solid var(--line);"
+                    f"border-radius:10px;margin-bottom:.5rem;'>"
+                    f"<span style='background:{color}1A;color:{color};"
+                    f"border-radius:999px;padding:.1rem .6rem;font-size:.8rem;"
+                    f"font-weight:700;'>{cat}</span> "
+                    f"<b>{_esc(s['name'])}</b><br>"
+                    f"<a href='{_esc(s['url'])}' target='_blank' rel='noopener' "
+                    f"class='ltr-text' style='color:{color};'>{_esc(s['url'])}</a>"
+                    f"{desc}</div>",
+                    unsafe_allow_html=True)
+            with c2:
+                if can_manage and st.button("🗑️", key=f"reslink_del_{s['id']}",
+                                            help=t("delete", LANG)):
+                    conn.execute("DELETE FROM community_links WHERE id = ?",
+                                 (s["id"],))
+                    conn.commit()
+                    st.rerun()
+
+        if can_manage:
+            with st.expander("➕ " + t("res_add_link", LANG)):
+                with st.form("add_comm_link", clear_on_submit=True):
+                    nm = st.text_input(t("res_link_name", LANG),
+                                       placeholder="לדוגמה: עיריית באר שבע")
+                    url = st.text_input("URL", placeholder="https://...")
+                    cat = st.selectbox(t("res_doc_category", LANG),
+                                       options=list(_RES_LINK_CATS.keys()),
+                                       format_func=lambda k: _RES_LINK_CATS[k])
+                    desc = st.text_area(t("res_link_desc", LANG))
+                    if st.form_submit_button("➕ " + t("save", LANG), type="primary"):
+                        if nm.strip() and url.strip():
+                            u = url.strip()
+                            if not (u.startswith("http://") or u.startswith("https://")):
+                                u = "https://" + u
+                            conn.execute(
+                                "INSERT INTO community_links (organization_id, name, "
+                                "url, category, description) VALUES (?, ?, ?, ?, ?)",
+                                (org_id, nm.strip(), u, cat, desc.strip()))
+                            conn.commit()
+                            st.success(t("res_link_added", LANG))
+                            st.rerun()
+                        else:
+                            st.warning(t("res_need_name_url", LANG))
+
+    conn.close()
+
+
+# =====================================================================
 # RULES VIEW  (📋 כללי המוסד) — dedicated tab
 # =====================================================================
 def view_rules(LANG: str):
@@ -2923,6 +3093,35 @@ def view_rules(LANG: str):
                     )
         except Exception:
             pass
+
+    # ---- (E) FLAG POLICY — free text, system manager only ----
+    st.markdown("---")
+    st.markdown("### 🚩 " + t("flag_policy_title", LANG))
+    st.caption(t("flag_policy_help", LANG))
+    _rc = get_connection()
+    _org = _rc.execute(
+        "SELECT o.id AS id, o.flag_policy AS flag_policy FROM organizations o "
+        "JOIN elders e ON e.organization_id = o.id WHERE e.active = 1 "
+        "ORDER BY e.id LIMIT 1").fetchone()
+    if _org is None:
+        _org = _rc.execute(
+            "SELECT id, flag_policy FROM organizations ORDER BY id LIMIT 1").fetchone()
+    _can_policy = perms.can("edit_flag_policy")
+    _policy = st.text_area(
+        t("flag_policy_title", LANG),
+        value=(_org["flag_policy"] if _org and _org["flag_policy"] else ""),
+        height=200, key="flag_policy_editor", disabled=not _can_policy,
+        label_visibility="collapsed", placeholder=t("flag_policy_ph", LANG))
+    if not _can_policy:
+        st.caption("🔒 " + t("flag_policy_locked", LANG))
+    elif st.button("💾 " + t("save", LANG), key="flag_policy_save", type="primary"):
+        if _org:
+            _rc.execute("UPDATE organizations SET flag_policy = ? WHERE id = ?",
+                        (_policy.strip(), _org["id"]))
+            _rc.commit()
+            st.success(t("flags_saved", LANG))
+            st.rerun()
+    _rc.close()
 
 
 # =====================================================================
@@ -3939,5 +4138,7 @@ elif st.session_state.view == "accessibility":
     view_accessibility(LANG)
 elif st.session_state.view == "staff":
     view_staff(LANG)
+elif st.session_state.view == "resources":
+    view_resources(LANG)
 else:
     view_knowledge(LANG)

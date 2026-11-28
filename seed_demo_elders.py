@@ -1854,6 +1854,45 @@ def seed(verbose: bool = True) -> None:
     flag_summary = flags.evaluate_all_flags(conn, dt.date.today().isoformat())
     print(f"Flags evaluated for {flag_summary['time_step']}: {flag_summary['counts']}")
 
+    # --- community links (municipality / community centre / senior assoc.) ---
+    _COMMUNITY_LINKS = [
+        ("עיריית באר שבע", "https://www.beer-sheva.muni.il", "municipality",
+         "אתר העירייה — שירותים, אירועים ומחלקת הרווחה והאזרח הוותיק."),
+        ("רשת המתנ\"סים – באר שבע", "https://www.matnasim.org.il", "community_center",
+         "חוגים, פעילויות פנאי ותוכניות לגיל השלישי במתנ\"סים."),
+        ("אשל – למען הזקן בישראל", "https://www.eshelnet.org.il", "association",
+         "פיתוח שירותים, ידע ותוכניות למען אזרחים ותיקים (ג'וינט ישראל)."),
+        ("יד שרה", "https://www.yadsarah.org.il", "association",
+         "השאלת ציוד רפואי ושיקומי, סיוע וליווי לקשיש ולמשפחה."),
+        ("המשרד לשוויון חברתי – אזרחים ותיקים",
+         "https://www.gov.il/he/departments/ministry_of_social_equality", "government",
+         "זכויות, הטבות ותוכניות לאזרח הוותיק."),
+        ("ביטוח לאומי – אזרח ותיק", "https://www.btl.gov.il/benefits/old_age",
+         "government", "קצבת זקנה, גמלת סיעוד וזכויות נוספות."),
+    ]
+    for _nm, _url, _cat, _desc in _COMMUNITY_LINKS:
+        if conn.execute("SELECT 1 FROM community_links WHERE organization_id = ? "
+                        "AND url = ?", (ns_id, _url)).fetchone() is None:
+            conn.execute(
+                "INSERT INTO community_links (organization_id, name, url, category, "
+                "description) VALUES (?, ?, ?, ?, ?)",
+                (ns_id, _nm, _url, _cat, _desc))
+    conn.commit()
+
+    # example free-text flag-appearance policy (set only if none written yet)
+    _default_flag_policy = (
+        "דגל צהוב מופיע כשיש ירידה בהשתתפות או הערת מדריך/ה, "
+        "ומתאפס כשהדייר/ת חוזר/ת לשגרה.\n"
+        "דגל אדום מופיע עם ירידה במדד או קושי נפשי, ומתפוגג רק לאחר בדיקה "
+        "ואישור של הצוות המקצועי.\n"
+        "דגל שחור נפתח בידי מנהל/ת המסגרת בלבד ונסגר עם סיום ההתערבות."
+    )
+    conn.execute(
+        "UPDATE organizations SET flag_policy = ? "
+        "WHERE id = ? AND (flag_policy IS NULL OR flag_policy = '')",
+        (_default_flag_policy, ns_id))
+    conn.commit()
+
     conn.close()
     print(f"\nDemo seed done: {created} new elders, "
           f"{len(DEMO_ELDERS) - created} already existed, "
