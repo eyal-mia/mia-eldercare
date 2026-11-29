@@ -2832,12 +2832,12 @@ _RES_LINK_COLOR = {
 
 def _human_size(n) -> str:
     try:
-        n = int(n or 0)
+        n = float(n or 0)
     except (TypeError, ValueError):
         return ""
-    for unit in ("B", "KB", "MB"):
-        if n < 1024 or unit == "MB":
-            return f"{n:.0f} {unit}" if unit == "B" else f"{n/1024:.1f} {unit}"
+    for unit in ("B", "KB", "MB", "GB"):
+        if n < 1024 or unit == "GB":
+            return f"{n:.0f} {unit}" if unit == "B" else f"{n:.1f} {unit}"
         n /= 1024
     return ""
 

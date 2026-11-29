@@ -28,6 +28,8 @@ imports/*
 # Large local-only files (not needed to run the app)
 *.msix
 *.pdf
+# ...but the demo activity-program PDFs are tracked (the seed attaches them)
+!demo_programs/*.pdf
 
 # OS
 .DS_Store
