@@ -29,10 +29,35 @@ def _summary_frame(conn, elder_id: int, days_back: int) -> dict:
         conn, params=(elder_id, cutoff),
     )
     items = pd.read_sql("""
-        SELECT pi.*, dp.plan_date, ka.name_he, ka.name_en
+        SELECT pi.*, dp.plan_date,
+               COALESCE(ka.name_he, ke.name_he, ep.name,
+                        CASE pi.activity_code
+                          WHEN 'MEAL_BREAKFAST' THEN 'ארוחת בוקר'
+                          WHEN 'MEAL_LUNCH'     THEN 'ארוחת צהריים'
+                          WHEN 'MEAL_DINNER'    THEN 'ארוחת ערב'
+                        END,
+                        SUBSTR(pi.activity_code, 5)) AS name_he,
+               COALESCE(ka.name_en, ke.name_en, ep.name,
+                        CASE pi.activity_code
+                          WHEN 'MEAL_BREAKFAST' THEN 'Breakfast'
+                          WHEN 'MEAL_LUNCH'     THEN 'Lunch'
+                          WHEN 'MEAL_DINNER'    THEN 'Dinner'
+                        END,
+                        SUBSTR(pi.activity_code, 5)) AS name_en,
+               CASE
+                 WHEN pi.activity_code LIKE 'MEAL_%' THEN 'meal'
+                 WHEN ka.code IS NOT NULL THEN ka.category
+                 WHEN ke.code IS NOT NULL THEN ke.type
+                 WHEN ep.id IS NOT NULL  THEN 'external'
+                 WHEN pi.activity_code LIKE 'FAM_%' THEN 'family'
+                 WHEN pi.activity_code LIKE 'HOL_%' THEN 'holiday'
+                 ELSE 'general'
+               END AS category
         FROM plan_items pi
         JOIN daily_plans dp ON dp.id = pi.plan_id
         LEFT JOIN kb_activities ka ON ka.code = pi.activity_code
+        LEFT JOIN kb_exercises  ke ON ke.code = pi.activity_code
+        LEFT JOIN external_programs ep ON ('EXT_' || ep.id) = pi.activity_code
         WHERE dp.elder_id = ? AND dp.plan_date >= ?
         ORDER BY dp.plan_date, pi.start_time
     """, conn, params=(elder_id, cutoff))
@@ -63,63 +88,102 @@ def _filename(elder, ext: str) -> Path:
     return EXPORT_DIR / f"{safe.replace(' ', '_')}-{stamp}.{ext}"
 
 
+_SLOT_HE = {"morning": "בוקר", "noon": "צהריים", "afternoon": "אחר הצהריים",
+            "evening": "ערב", "night": "לילה"}
+
+
+def _slot_label(slot, he: bool) -> str:
+    if not slot:
+        return ""
+    return _SLOT_HE.get(slot, slot) if he else str(slot)
+
+
+def _item_name(row, he: bool) -> str:
+    """Resolved activity name (name resolution happens in _summary_frame)."""
+    primary = row.get("name_he") if he else row.get("name_en")
+    if primary is not None and not (isinstance(primary, float) and pd.isna(primary)) \
+            and str(primary).strip() and str(primary).lower() != "nan":
+        return str(primary)
+    return str(row.get("activity_code") or "")
+
+
+def _score_str(score, max_score) -> str:
+    if score is None or (isinstance(score, float) and pd.isna(score)):
+        return "—"
+    s = f"{score:g}" if isinstance(score, (int, float)) else str(score)
+    if max_score is not None and not (isinstance(max_score, float) and pd.isna(max_score)) \
+            and max_score:
+        s += f" / {max_score:g}"
+    return s
+
+
 # ---------- WORD ----------
 def elder_summary_docx(conn, elder_id: int, days_back: int, lang: str) -> str:
     from docx import Document
-    from docx.shared import Pt, Inches
     from docx.enum.text import WD_ALIGN_PARAGRAPH
+    from docx.oxml import OxmlElement
 
     data = _summary_frame(conn, elder_id, days_back)
     elder = data["elder"]
-    name_field = "name_he" if lang == "he" else "name_en"
+    he = (lang == "he")
+
+    def L(he_text, en_text):
+        return he_text if he else en_text
 
     doc = Document()
-    title = doc.add_heading(f"{t('report_summary', lang)} - {elder['full_name']}", level=0)
-    if lang == "he":
-        title.alignment = WD_ALIGN_PARAGRAPH.RIGHT
+    doc.add_heading(f"{t('report_summary', lang)} - {elder['full_name']}", level=0)
 
     info = doc.add_paragraph()
-    info.add_run(f"{t('birth_date', lang)}: {elder.get('birth_date') or '-'}    ")
-    info.add_run(f"{t('room_number', lang)}: {elder.get('room_number') or '-'}    ")
-    info.add_run(f"{t('report_period_days', lang)}: {days_back}")
+    info.add_run(
+        f"{t('birth_date', lang)}: {elder.get('birth_date') or '-'}    "
+        f"{t('room_number', lang)}: {elder.get('room_number') or '-'}    "
+        f"{t('report_period_days', lang)}: {days_back}")
 
     doc.add_heading(t("report_executions", lang), level=1)
     p = doc.add_paragraph()
     p.add_run(f"{t('items_scheduled', lang)}: {data['total_items']}\n")
     p.add_run(f"{t('executed_total', lang)}: {data['done_items']}\n")
-    p.add_run(f"{t('completion_rate', lang)}: {data['completion_rate']:.1f}%\n")
+    p.add_run(f"{t('completion_rate', lang)}: {data['completion_rate']:.1f}%")
 
     if not data["items"].empty:
         doc.add_heading(t("nav_daily_plan", lang), level=1)
         table = doc.add_table(rows=1, cols=5)
-        hdr = table.rows[0].cells
-        hdr[0].text = t("plan_for_date", lang).strip()
-        hdr[1].text = t("time_morning", lang).split()[0]
-        hdr[2].text = t("nav_profile", lang)
-        hdr[3].text = t("duration_min", lang)
-        hdr[4].text = t("executed", lang)
+        table.style = "Light Grid Accent 1"
+        for c, txt in zip(table.rows[0].cells, [
+                L("תאריך", "Date"), L("משבצת", "Slot"), L("פעילות", "Activity"),
+                L("משך (דק')", "Min"), L("בוצע", "Done")]):
+            c.text = txt
         for _, row in data["items"].iterrows():
             r = table.add_row().cells
             r[0].text = str(row["plan_date"])
-            r[1].text = row["time_slot"] or ""
-            r[2].text = str(row[name_field] or row["activity_code"])
-            r[3].text = str(row["duration_min"] or "")
+            r[1].text = _slot_label(row["time_slot"], he)
+            r[2].text = _item_name(row, he)
+            r[3].text = str(int(row["duration_min"])) if pd.notna(row["duration_min"]) else ""
             r[4].text = t("yes", lang) if row["executed"] else t("no", lang)
 
     if not data["measurements"].empty:
         doc.add_heading(t("report_measurements_trend", lang), level=1)
         table = doc.add_table(rows=1, cols=4)
-        hdr = table.rows[0].cells
-        hdr[0].text = t("measurement_date", lang)
-        hdr[1].text = t("measurement_test", lang)
-        hdr[2].text = t("measurement_score", lang)
-        hdr[3].text = t("notes", lang)
+        table.style = "Light Grid Accent 1"
+        for c, txt in zip(table.rows[0].cells, [
+                L("תאריך", "Date"), L("מדד", "Test"), L("ציון", "Score"),
+                L("הערות", "Notes")]):
+            c.text = txt
         for _, row in data["measurements"].iterrows():
             r = table.add_row().cells
             r[0].text = str(row["measurement_date"])
-            r[1].text = str(row["test_code"])
-            r[2].text = f"{row['score']}/{row['max_score'] or '-'}"
+            r[1].text = _TEST_HE.get(row["test_code"], row["test_code"]) if he \
+                else str(row["test_code"])
+            r[2].text = _score_str(row["score"], row["max_score"])
             r[3].text = str(row.get("notes") or "")
+
+    # right-to-left for the whole document (headings, paragraphs and tables)
+    if he:
+        for para in doc.paragraphs:
+            para.paragraph_format.alignment = WD_ALIGN_PARAGRAPH.RIGHT
+            para._p.get_or_add_pPr().append(OxmlElement("w:bidi"))
+        for table in doc.tables:
+            table._tbl.tblPr.append(OxmlElement("w:bidiVisual"))
 
     out = _filename(elder, "docx")
     doc.save(out)
@@ -304,21 +368,67 @@ def elder_summary_pdf(conn, elder_id: int, days_back: int, lang: str) -> str:
 def elder_summary_xlsx(conn, elder_id: int, days_back: int, lang: str) -> str:
     data = _summary_frame(conn, elder_id, days_back)
     elder = data["elder"]
+    he = (lang == "he")
     out = _filename(elder, "xlsx")
 
-    with pd.ExcelWriter(out, engine="openpyxl") as xw:
-        pd.DataFrame([{
-            t("elder_name", lang): elder["full_name"],
-            t("birth_date", lang): elder.get("birth_date"),
-            t("room_number", lang): elder.get("room_number"),
-            t("report_period_days", lang): days_back,
-            t("items_scheduled", lang): data["total_items"],
-            t("executed_total", lang): data["done_items"],
-            t("completion_rate", lang): f"{data['completion_rate']:.1f}%",
-        }]).to_excel(xw, sheet_name="Summary", index=False)
+    def L(he_text, en_text):
+        return he_text if he else en_text
 
-        if not data["items"].empty:
-            data["items"].to_excel(xw, sheet_name="Plan Items", index=False)
-        if not data["measurements"].empty:
-            data["measurements"].to_excel(xw, sheet_name="Measurements", index=False)
+    summary_df = pd.DataFrame([{
+        t("elder_name", lang): elder["full_name"],
+        t("birth_date", lang): elder.get("birth_date"),
+        t("room_number", lang): elder.get("room_number"),
+        t("report_period_days", lang): days_back,
+        t("items_scheduled", lang): data["total_items"],
+        t("executed_total", lang): data["done_items"],
+        t("completion_rate", lang): f"{data['completion_rate']:.1f}%",
+    }])
+
+    items = data["items"]
+    items_df = None
+    if not items.empty:
+        items_df = pd.DataFrame({
+            L("תאריך", "Date"): items["plan_date"].astype(str),
+            L("משבצת", "Slot"): items["time_slot"].map(lambda s: _slot_label(s, he)),
+            L("פעילות", "Activity"): items.apply(lambda r: _item_name(r, he), axis=1),
+            L("קטגוריה", "Category"): items["category"].map(
+                lambda c: _category_he(c, _labels_mod()) if he else (c or "")),
+            L("משך (דק')", "Minutes"): items["duration_min"],
+            L("בוצע", "Done"): items["executed"].map(
+                lambda e: t("yes", lang) if e else t("no", lang)),
+            L("הערת ביצוע", "Notes"): items.get(
+                "execution_notes", pd.Series([""] * len(items))).fillna(""),
+        })
+
+    meas = data["measurements"]
+    meas_df = None
+    if not meas.empty:
+        meas_df = pd.DataFrame({
+            L("תאריך", "Date"): meas["measurement_date"].astype(str),
+            L("מדד", "Test"): meas["test_code"].map(
+                lambda tc: _TEST_HE.get(tc, tc) if he else tc),
+            L("ציון", "Score"): meas.apply(
+                lambda r: _score_str(r["score"], r["max_score"]), axis=1),
+            L("הערות", "Notes"): meas["notes"].fillna(""),
+        })
+
+    with pd.ExcelWriter(out, engine="openpyxl") as xw:
+        summary_df.to_excel(xw, sheet_name=L("סיכום", "Summary"), index=False)
+        if items_df is not None:
+            items_df.to_excel(xw, sheet_name=L("פעילויות", "Plan Items"), index=False)
+        if meas_df is not None:
+            meas_df.to_excel(xw, sheet_name=L("מדדים", "Measurements"), index=False)
+        for ws in xw.book.worksheets:
+            if he:
+                ws.sheet_view.rightToLeft = True
+            for col in ws.columns:
+                width = max((len(str(c.value)) for c in col if c.value is not None),
+                            default=10)
+                ws.column_dimensions[col[0].column_letter].width = min(
+                    max(width + 2, 12), 45)
     return str(out)
+
+
+def _labels_mod():
+    from ui import labels as _labels
+    return _labels
