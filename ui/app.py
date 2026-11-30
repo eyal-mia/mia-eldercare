@@ -1792,22 +1792,6 @@ def _render_daily_plan_tab(conn, elder_id, LANG):
                     + "</div>",
                     unsafe_allow_html=True,
                 )
-                # three parallel activities to choose from (א/ב/ג), each with its
-                # venue — for real activities (not meals / external / family).
-                if not _code.startswith(("MEAL_", "EXT_", "FAM_", "HOL_")):
-                    _opts = _actopts.options_for_item(category, title, _code, it["id"])
-                    _rows = ""
-                    for _o in _opts:
-                        _tag = ("<span class='opt-tag'>משובץ</span>"
-                                if _o["scheduled"] else "")
-                        _rows += (f"<div class='pi-opt{' sched' if _o['scheduled'] else ''}'>"
-                                  f"<b>{_o['label']}.</b> {_esc(_o['name'])}"
-                                  f"<span class='opt-loc'>📍 {_esc(_o['location'])}</span>"
-                                  f"{_tag}</div>")
-                    st.markdown(
-                        "<div class='pi-options'><div class='pi-opt-head'>"
-                        "⇄ שלוש פעילויות במקביל — ניתן לבחור:</div>"
-                        f"{_rows}</div>", unsafe_allow_html=True)
                 if it["description_he"]:
                     st.caption(it["description_he"])
                 if it["execution_notes"]:
