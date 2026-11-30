@@ -29,6 +29,7 @@ from models.optimizer import (
     week_start_sunday,
 )
 import models.flags as _flags
+import models.activity_options as _actopts
 from ui.i18n import t, SUPPORTED, is_rtl
 from ui import file_import
 from ui import styling
@@ -1768,6 +1769,8 @@ def _render_daily_plan_tab(conn, elder_id, LANG):
             cols = st.columns([3, 1, 1], vertical_alignment="center")
             with cols[0]:
                 title = labels.item_name(it["activity_code"], it[name_field])
+                _code = str(it["activity_code"])
+                _loc = _actopts.item_location(category, title, _code)
                 done_marker = "<span class='done-tick'>✓</span>" if it["executed"] else ""
                 st.markdown(
                     f"<div class='plan-item' style='--cat:{c['border']}'>"
@@ -1780,6 +1783,7 @@ def _render_daily_plan_tab(conn, elder_id, LANG):
                 st.markdown(
                     "<div class='pi-meta'>"
                     + styling.render_category_pill(category, cat_label)
+                    + f"<span class='pi-loc'>📍 {_esc(_loc)}</span>"
                     + f"<span class='pi-dur'>⏱️ {it['duration_min']} {t('duration_min', LANG)}</span>"
                     + (f"<span class='why'>{t('why_label', LANG)}</span>"
                        + labels.rationale_html(it['rationale'])
@@ -1788,6 +1792,22 @@ def _render_daily_plan_tab(conn, elder_id, LANG):
                     + "</div>",
                     unsafe_allow_html=True,
                 )
+                # three parallel activities to choose from (א/ב/ג), each with its
+                # venue — for real activities (not meals / external / family).
+                if not _code.startswith(("MEAL_", "EXT_", "FAM_", "HOL_")):
+                    _opts = _actopts.options_for_item(category, title, _code, it["id"])
+                    _rows = ""
+                    for _o in _opts:
+                        _tag = ("<span class='opt-tag'>משובץ</span>"
+                                if _o["scheduled"] else "")
+                        _rows += (f"<div class='pi-opt{' sched' if _o['scheduled'] else ''}'>"
+                                  f"<b>{_o['label']}.</b> {_esc(_o['name'])}"
+                                  f"<span class='opt-loc'>📍 {_esc(_o['location'])}</span>"
+                                  f"{_tag}</div>")
+                    st.markdown(
+                        "<div class='pi-options'><div class='pi-opt-head'>"
+                        "⇄ שלוש פעילויות במקביל — ניתן לבחור:</div>"
+                        f"{_rows}</div>", unsafe_allow_html=True)
                 if it["description_he"]:
                     st.caption(it["description_he"])
                 if it["execution_notes"]:
@@ -1926,11 +1946,13 @@ def _render_day_card(conn, elder_id, day_date, day_idx, LANG, name_field, today_
         c = styling.category_color(cat)
         done_cls = " done" if it["executed"] else ""
         title = labels.item_name(it["activity_code"], it[name_field])
+        _loc = _actopts.item_location(cat, title, it["activity_code"])
         inner_items_html += (
             f'<div class="activity-item{done_cls}" style="--cat:{c["border"]};">'
             f'<span class="activity-time">{_esc(it["start_time"])}</span>'
             f'<span class="activity-icon" aria-hidden="true">{c["icon"]}</span>'
-            f'<span class="activity-name">{_esc(title)}</span>'
+            f'<span class="activity-name">{_esc(title)}'
+            f'<span class="activity-loc">📍 {_esc(_loc)}</span></span>'
             f'</div>'
         )
     if not items:

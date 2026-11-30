@@ -675,6 +675,23 @@ h4 { font-size: 1.08rem !important; font-weight: 700 !important; margin-top: .4r
   background: var(--card); color: var(--ink-2); font-size: .92rem; }
 .flag-sumrow b { color: var(--ink); }
 .flag-sumrow .fc-room { color: var(--muted); font-size: .8rem; }
+
+/* plan item: venue chip + three parallel activity options */
+.pi-loc { display: inline-flex; align-items: center; gap: 4px; font-size: .8rem;
+  font-weight: 600; color: var(--brand-700); background: var(--brand-50);
+  border: 1px solid var(--brand-200); border-radius: 999px; padding: 2px 9px; }
+.pi-options { margin-top: 8px; border: 1px dashed var(--line-2); border-radius: var(--r-sm);
+  background: var(--soft); padding: 8px 10px; }
+.pi-opt-head { font-size: .8rem; font-weight: 700; color: var(--ink-2); margin-bottom: 5px; }
+.pi-opt { display: flex; align-items: center; flex-wrap: wrap; gap: 8px;
+  font-size: .9rem; color: var(--ink-2); padding: 3px 0; }
+.pi-opt.sched { font-weight: 600; color: var(--ink); }
+.pi-opt .opt-loc { font-size: .78rem; color: var(--muted); }
+.pi-opt .opt-tag { font-size: .72rem; font-weight: 700; color: var(--brand-700);
+  background: var(--brand-100); border-radius: 999px; padding: 1px 8px; }
+/* venue label inside the weekly day-card activity line */
+.activity-loc { display: block; font-size: .72rem; color: var(--muted);
+  font-weight: 500; margin-top: 1px; }
 </style>
 """
 
