@@ -50,24 +50,50 @@ def _style(size, align=2, bold_color=None, leading=None, space_before=0,
 DAYS = ["ראשון", "שני", "שלישי", "רביעי", "חמישי", "שישי", "שבת"]
 SLOTS = ["09:00–10:00", "10:15–11:15", "16:00–17:00", "17:15–18:15", "19:30–20:15"]
 
-# grid[slot_index][day_index]
-GRID = [
-    # 09:00
-    ["התעמלות בוקר מותאמת", "הידרותרפיה בבריכה", "טאי צ'י ושיווי משקל",
-     "התעמלות בכיסא", "יוגה ונשימה", "התעמלות קלה", "מפגש בוקר ותפילה"],
-    # 10:15
+# Each weekday slot offers THREE parallel activities the resident chooses from.
+# Options are drawn from a themed pool per slot and rotate across the days so
+# every cell shows a distinct trio. Friday/Saturday are lighter (Shabbat).
+_POOLS = [
+    # 09:00 — movement & health
+    ["התעמלות מותאמת בכיסא", "הידרותרפיה בבריכה", "חדר כושר מודרך",
+     "טאי צ'י ושיווי משקל", "יוגה ונשימה", "הליכה נורדית", "פלדנקרייז",
+     "התעמלות במים"],
+    # 10:15 — cognitive & enrichment
     ["חוג אקטואליה ועיתון בוקר", "גירוי קוגניטיבי וזיכרון", "ברידג' ומשחקי חשיבה",
-     "חוג מחשבים וסמארטפון", "חוג בישול ואפייה", "הכנה לשבת — שירי שבת", "קריאה ושיחה"],
-    # 16:00
-    ["חוג אמנות ויצירה", "חדר כושר מודרך", "ריפוי בעיסוק קבוצתי",
-     "קבוצת רמיניסנציה — סיפור חיים", "חגיגת ימי הולדת החודש", "—", "מפגש חברתי קליל"],
-    # 17:15
-    ["הרצאת אורח — היסטוריה", "חוג מוזיקה ושירה", "הרצאת בריאות ותזונה",
-     "הרצאת אמנות עם מצגת", "הרצאת אקטואליה שבועית", "—", "—"],
-    # 19:30
-    ["שירה בציבור", "ערב סרט", "מפגש קפה ועוגה",
-     "חוג דרמה ותיאטרון", "ערב מוזיקה חיה", "—", "—"],
+     "חוג מחשבים וסמארטפון", "שחמט ודמקה", "חידון ידע כללי", "לימוד אנגלית בסיסי"],
+    # 16:00 — creation & skill
+    ["חוג אמנות ויצירה", "בישול ואפייה", "ריפוי בעיסוק קבוצתי",
+     "מלאכת יד וסריגה", "גינון טיפולי", "חוג צילום בסמארטפון"],
+    # 17:15 — culture & lectures
+    ["הרצאת היסטוריה", "הרצאת בריאות ותזונה", "הרצאת אמנות עם מצגת",
+     "מועדון קריאה", "סדנת כתיבה וזיכרונות", "מפגש אקטואליה שבועי"],
+    # 19:30 — social & leisure
+    ["שירה בציבור", "ערב סרט", "מפגש קפה ועוגה", "חוג דרמה ותיאטרון",
+     "ערב מוזיקה חיה", "ריקודי עם בישיבה", "משחקי חברה"],
 ]
+
+# Friday (lighter) and Saturday (Shabbat) options per slot; [] => no session.
+_FRI = [["התעמלות קלה", "מתיחות ונשימה", "טיפוח הגוף"],
+        ["הכנה לשבת — שירי שבת", "סדנת יצירה לכבוד החג", "קריאת פרשת השבוע"],
+        [], [], []]
+_SAT = [["מפגש בוקר ותפילה", "תנועה עדינה בישיבה"],
+        ["קריאה ושיחה", "מפגש «קפה ועיתון»"],
+        ["מפגש חברתי קליל", "האזנה למוזיקה"], [], []]
+
+
+def _trio(slot_i, day_i):
+    """Three distinct parallel options for a weekday cell."""
+    pool = _POOLS[slot_i]
+    start = (day_i * 2 + slot_i) % len(pool)
+    return [pool[(start + k) % len(pool)] for k in range(3)]
+
+
+def _cell_options(slot_i, day_i):
+    if day_i == 5:   # Friday
+        return _FRI[slot_i]
+    if day_i == 6:   # Saturday
+        return _SAT[slot_i]
+    return _trio(slot_i, day_i)
 
 CLUBS = [
     ("פעילות גופנית", "התעמלות מותאמת, התעמלות בכיסא, הידרותרפיה בבריכה, חדר כושר "
@@ -100,13 +126,23 @@ def build_weekly(path):
                   _style(12, align=2, bold_color=BRAND)),
         Paragraph(R("לוח פעילות שבועי"), _style(22, align=2, bold_color=BRAND,
                                                  space_after=2)),
-        Paragraph(R("מחלקת תרבות ותעסוקה · לוח לדוגמה"), _style(10, align=2,
-                  bold_color=colors.HexColor("#56665F"))),
+        Paragraph(R("מחלקת תרבות ותעסוקה · לוח לדוגמה · בכל משבצת ניתן לבחור "
+                    "אחת משלוש פעילויות המתקיימות במקביל"),
+                  _style(10, align=2, bold_color=colors.HexColor("#56665F"))),
         Spacer(1, 8),
     ]
-    cell = _style(8.5, align=1, leading=11)
+    cell = _style(7.6, align=2, leading=10.5)
     hdr = _style(9.5, align=1, bold_color=colors.white, leading=12)
     slot_st = _style(9, align=1, bold_color=BRAND, leading=11)
+    marks = ["א", "ב", "ג", "ד"]
+
+    def cell_para(slot_i, day_i):
+        opts = _cell_options(slot_i, day_i)
+        if not opts:
+            return Paragraph(R("—"), _style(8, align=1,
+                             bold_color=colors.HexColor("#9DB5AA")))
+        lines = "<br/>".join(R(f"{marks[k]}. {o}") for k, o in enumerate(opts))
+        return Paragraph(lines, cell)
 
     # columns left->right: days reversed (ראשון rightmost) then time on far right
     header = [Paragraph(R("שעה"), hdr)] + [Paragraph(R(d), hdr) for d in DAYS]
@@ -115,7 +151,7 @@ def build_weekly(path):
     for si, slot in enumerate(SLOTS):
         line = [Paragraph(slot, slot_st)]
         for di in range(len(DAYS)):
-            line.append(Paragraph(R(GRID[si][di]), cell))
+            line.append(cell_para(si, di))
         rows.append(list(reversed(line)))
 
     col_w = [34 * mm] + [(238 * mm - 34 * mm) / 7] * 7
@@ -132,7 +168,8 @@ def build_weekly(path):
     story.append(tbl)
     story.append(Spacer(1, 8))
     story.append(Paragraph(R(
-        "שעות הארוחות: בוקר 08:00 · צהריים 12:00 · ערב 18:00. "
+        "בכל משבצת מתקיימות שלוש פעילויות במקביל (א / ב / ג) והדייר/ת בוחר/ת "
+        "אחת מהן. שעות הארוחות: בוקר 08:00 · צהריים 12:00 · ערב 18:00. "
         "הפעילויות מותאמות אישית לכל דייר/ת בהתאם לתוכנית הטיפול ולהמלצות הצוות "
         "הרב-מקצועי. ייתכנו שינויים בהתאם לחגים ולמזג האוויר."),
         _style(9, align=2, bold_color=colors.HexColor("#56665F"), leading=13)))
